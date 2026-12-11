@@ -3,16 +3,10 @@ services:
     name: fotocamera-martina
     runtime: node
     region: frankfurt
-    plan: starter            # serve un piano con disco persistente
+    plan: free
     buildCommand: npm install
     startCommand: npm start
-    disk:
-      name: foto
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
-      - key: DATA_DIR
-        value: /var/data
       - key: EVENT_NAME
         value: "Il compleanno di Martina"
       - key: SHOTS_PER_GUEST
@@ -20,3 +14,14 @@ services:
       # REVEAL_AT non impostata = rivelazione "da decidere" (si sceglie dal pannello admin)
       - key: ADMIN_PIN
         generateValue: true
+      # Archivio foto (Supabase Storage o altro S3): valori da inserire nella dashboard
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_BUCKET
+        value: foto
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false

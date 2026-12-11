@@ -37,21 +37,50 @@ La fotocamera dal vivo nel browser richiede HTTPS (o localhost). Per provarlo
 dal telefono pubblicalo online; se il browser non dà accesso alla fotocamera
 il pulsante apre la fotocamera nativa del telefono.
 
+## Dove vengono salvate le foto
+
+Due possibilità:
+
+- **Archivio esterno gratuito (consigliato)** — se imposti le variabili `S3_*`, foto e dati
+  vanno su uno spazio compatibile S3 (Supabase Storage, Cloudflare R2, Backblaze B2...).
+  Il sito può restare sul piano **gratuito** di Render: anche se il server si riavvia non si perde niente.
+- **Cartella locale** (`DATA_DIR`) — se le variabili `S3_*` mancano. Va bene per provare,
+  ma sul piano gratuito di Render i file si cancellano a ogni riavvio.
+
+| Variabile | Esempio (Supabase) |
+|---|---|
+| `S3_ENDPOINT` | `https://<id-progetto>.storage.supabase.co/storage/v1/s3` |
+| `S3_REGION` | `eu-central-1` (quella indicata da Supabase) |
+| `S3_BUCKET` | `foto` |
+| `S3_ACCESS_KEY_ID` | dalla pagina S3 di Supabase |
+| `S3_SECRET_ACCESS_KEY` | dalla pagina S3 di Supabase (segreta!) |
+| `S3_PREFIX` | `fotocamera` (cartella dentro il bucket, facoltativa) |
+
+### Configurare Supabase (gratis, 1 GB, senza carta)
+1. Crea un account su supabase.com e un nuovo progetto (regione: Europa).
+2. **Storage → New bucket**: nome `foto`, lascialo **privato** (non pubblico).
+3. **Project Settings → Storage → S3 Connection**: copia *Endpoint* e *Region*,
+   poi **New access key** e copia *Access key ID* e *Secret access key* (la secret si vede una volta sola).
+4. Su Render: servizio → **Environment** → aggiungi le 5 variabili qui sopra → *Save, rebuild and deploy*.
+5. Nei log di Render deve comparire `Archivio: archivio S3 (foto)`.
+
+Se all'avvio l'archivio non risponde, il server si ferma apposta invece di ripartire vuoto
+(così non rischia di sovrascrivere le foto già salvate): controlla le variabili nei log.
+
 ## Metterlo online (Render)
 1. Carica questa cartella su un repository GitHub.
-2. Su render.com → New → Blueprint → scegli il repository (usa `render.yaml`).
-3. Modifica `EVENT_NAME` e `REVEAL_AT`; il PIN admin viene generato e lo trovi in *Environment*.
-4. Dopo il primo deploy imposta `PUBLIC_URL` con l'indirizzo del sito.
-5. Apri `/stampa.html` e stampa i bigliettini.
+2. Su render.com → New → Web Service → scegli il repository (build `npm install`, start `npm start`).
+3. Imposta `EVENT_NAME`, `ADMIN_PIN`, `PUBLIC_URL` e le variabili `S3_*`.
+4. Apri `/stampa.html` e stampa i bigliettini.
 
-⚠️ Serve un **disco persistente** (piano Starter, ~7 $/mese + pochi centesimi
-per 1 GB): sul piano gratuito i file vengono cancellati a ogni riavvio e le foto
-andrebbero perse. Si può attivare solo per il mese dell'evento.
-30 ospiti × 15 foto × ~600 KB ≈ 270 MB, quindi 1 GB basta.
+Sul piano gratuito il server si addormenta dopo 15 minuti senza visite (il primo accesso
+poi impiega ~30-50 s). Durante la festa puoi tenerlo sveglio con un ping (es. UptimeRobot
+su `/api/event`), ma attenzione: le 750 ore gratuite al mese sono **per tutto l'account**,
+quindi tieni sveglio un solo servizio alla volta, e solo quando serve.
 
-Va bene anche qualsiasi VPS o hosting Node con disco (Railway, Fly.io, ecc.).
+30 ospiti × 15 foto × ~600 KB ≈ 270 MB: 1 GB basta.
 
 ## Consigli per il giorno
-- Fai una prova completa il giorno prima (scatto, rivelazione con "Svela subito", zip), poi cancella la cartella dati o riavvia con un nuovo `DATA_DIR`.
+- Fai una prova completa prima (scatto, "Svela subito", zip), poi nel pannello "Rimetti in attesa" e "Cancella foto e ospiti".
 - Dopo l'evento scarica lo zip dal pannello: è il tuo backup.
 - Il nome resta salvato nel telefono: se l'ospite riapre il link ritrova i suoi scatti rimasti.

@@ -8,6 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 const archiver = require('archiver');
+const createStorage = require('./storage');
 
 // ---------- Configurazione (variabili d'ambiente) ----------
 const PORT = process.env.PORT || 3000;
@@ -21,26 +22,30 @@ const ADMIN_PIN = process.env.ADMIN_PIN || 'cambiami';
 const PUBLIC_URL = process.env.PUBLIC_URL || ''; // es. https://festa.onrender.com
 const MAX_GUESTS = parseInt(process.env.MAX_GUESTS || '60', 10);
 
-const PHOTO_DIR = path.join(DATA_DIR, 'photos');
-const DB_FILE = path.join(DATA_DIR, 'db.json');
-fs.mkdirSync(PHOTO_DIR, { recursive: true });
+const storage = createStorage(process.env, DATA_DIR);
 
 // ---------- "Database" JSON minimale (bastano e avanzano per ~30 persone) ----------
+// Tenuto in memoria e salvato (db.json) nell'archivio dopo ogni modifica.
 let db = { guests: {}, photos: [], revealOverride: null };
-if (fs.existsSync(DB_FILE)) {
-  try { db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) }; }
-  catch (e) { console.error('db.json illeggibile, riparto vuoto', e); }
-}
-let saving = Promise.resolve();
+
+// Salvataggi in fila: se arrivano più modifiche insieme, il salvataggio successivo
+// le include tutte. La promessa restituita si risolve quando la modifica è al sicuro.
+let running = Promise.resolve();
+let pending = null;
 function saveDb() {
-  // scrittura atomica e serializzata
-  saving = saving.then(() => {
-    const tmp = DB_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(db, null, 1));
-    fs.renameSync(tmp, DB_FILE);
-  }).catch(e => console.error('Errore salvataggio db', e));
-  return saving;
+  if (pending) return pending;
+  pending = running.catch(() => {}).then(() => {
+    pending = null;
+    running = storage.saveDb(JSON.stringify(db));
+    return running;
+  });
+  return pending;
 }
+// piccolo aiuto per le route async: gli errori diventano un 500 leggibile
+const wrap = fn => (req, res, next) => fn(req, res, next).catch(e => {
+  console.error(e);
+  if (!res.headersSent) res.status(500).json({ error: 'Errore del server, riprova tra poco' });
+});
 
 // revealOverride: undefined/null = usa REVEAL_AT; 'tbd' = da decidere; altrimenti data ISO
 function revealTime() {
@@ -84,15 +89,15 @@ app.get('/api/event', (req, res) => {
 });
 
 // Registrazione ospite (solo nome)
-app.post('/api/guests', (req, res) => {
+app.post('/api/guests', wrap(async (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 40);
   if (!name) return res.status(400).json({ error: 'Scrivi il tuo nome' });
   if (Object.keys(db.guests).length >= MAX_GUESTS) return res.status(403).json({ error: 'Evento al completo' });
   const id = crypto.randomUUID();
   db.guests[id] = { name, createdAt: new Date().toISOString() };
-  saveDb();
+  await saveDb();
   res.json({ id, name });
-});
+}));
 
 app.get('/api/me', (req, res) => {
   const g = guestFrom(req);
@@ -101,7 +106,7 @@ app.get('/api/me', (req, res) => {
 });
 
 // Caricamento di uno scatto
-app.post('/api/photos', upload.single('photo'), (req, res) => {
+app.post('/api/photos', upload.single('photo'), wrap(async (req, res) => {
   const g = guestFrom(req);
   if (!g) return res.status(401).json({ error: 'Ospite sconosciuto' });
   if (isRevealed()) return res.status(403).json({ error: 'Il rullino è chiuso: le foto sono già state svelate!' });
@@ -113,12 +118,16 @@ app.post('/api/photos', upload.single('photo'), (req, res) => {
   if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(blur) || blur.length > 6000) blur = '';
 
   const id = crypto.randomBytes(8).toString('hex');
-  fs.writeFileSync(path.join(PHOTO_DIR, id + '.jpg'), req.file.buffer);
+  await storage.putPhoto(id, req.file.buffer);
+  if (shotsUsed(g.id) >= SHOTS_PER_GUEST) { // due scatti arrivati insieme
+    await storage.deletePhoto(id);
+    return res.status(403).json({ error: 'Hai finito gli scatti!' });
+  }
   const photo = { id, guestId: g.id, takenAt: new Date().toISOString(), blur };
   db.photos.push(photo);
-  saveDb();
+  await saveDb();
   res.json({ ok: true, id, used: shotsUsed(g.id), total: SHOTS_PER_GUEST });
-});
+}));
 
 // Elenco foto: prima della rivelazione solo anteprime sfocate
 app.get('/api/photos', (req, res) => {
@@ -137,14 +146,17 @@ app.get('/api/photos', (req, res) => {
 });
 
 // File foto: bloccato fino alla rivelazione (tranne admin)
-app.get('/photo/:id', (req, res) => {
+app.get('/photo/:id', wrap(async (req, res) => {
   if (!isRevealed() && !isAdmin(req)) return res.status(403).send('Non ancora!');
   const id = String(req.params.id).replace(/[^a-f0-9]/g, '');
-  const file = path.join(PHOTO_DIR, id + '.jpg');
-  if (!fs.existsSync(file)) return res.sendStatus(404);
+  if (!db.photos.some(p => p.id === id)) return res.sendStatus(404);
+  const stream = await storage.getPhoto(id);
+  if (!stream) return res.sendStatus(404);
+  res.type('jpeg').set('Cache-Control', 'private, max-age=86400');
   if (req.query.download) res.attachment(`foto-${id}.jpg`);
-  res.sendFile(file);
-});
+  stream.on('error', e => { console.error(e); res.destroy(); });
+  stream.pipe(res);
+}));
 
 // ---------- Admin ----------
 app.get('/api/admin/stats', (req, res) => {
@@ -154,7 +166,7 @@ app.get('/api/admin/stats', (req, res) => {
 });
 
 // Svela subito (o reimposta l'orario)
-app.post('/api/admin/reveal', (req, res) => {
+app.post('/api/admin/reveal', wrap(async (req, res) => {
   if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
   if (req.body?.tbd) {
     db.revealOverride = 'tbd'; // rimetti in attesa, data da decidere
@@ -163,43 +175,49 @@ app.post('/api/admin/reveal', (req, res) => {
     if (isNaN(at)) return res.status(400).json({ error: 'Data non valida' });
     db.revealOverride = at.toISOString();
   }
-  saveDb();
+  await saveDb();
   res.json({ revealAt: revealIso() });
-});
+}));
 
 // Azzera tutto (utile dopo la prova): cancella ospiti e foto
-app.post('/api/admin/reset', (req, res) => {
+app.post('/api/admin/reset', wrap(async (req, res) => {
   if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
   if (req.body?.confirm !== 'AZZERA') return res.status(400).json({ error: 'Conferma mancante' });
-  for (const p of db.photos) fs.rmSync(path.join(PHOTO_DIR, p.id + '.jpg'), { force: true });
+  const old = db.photos;
   db = { guests: {}, photos: [], revealOverride: 'tbd' };
-  saveDb();
+  await saveDb();
+  for (const p of old) await storage.deletePhoto(p.id).catch(e => console.error(e));
   res.json({ ok: true });
-});
+}));
 
-app.delete('/api/admin/photos/:id', (req, res) => {
+app.delete('/api/admin/photos/:id', wrap(async (req, res) => {
   if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
   const i = db.photos.findIndex(p => p.id === req.params.id);
   if (i < 0) return res.sendStatus(404);
   const [p] = db.photos.splice(i, 1);
-  fs.rmSync(path.join(PHOTO_DIR, p.id + '.jpg'), { force: true });
-  saveDb();
+  await saveDb();
+  await storage.deletePhoto(p.id);
   res.json({ ok: true });
-});
+}));
 
 // Scarica tutte le foto in uno zip
-app.get('/api/admin/zip', (req, res) => {
+app.get('/api/admin/zip', wrap(async (req, res) => {
   if (!isAdmin(req)) return res.status(401).send('PIN errato');
   res.attachment('foto-evento.zip');
   const zip = archiver('zip', { store: true });
   zip.on('error', e => { console.error(e); res.end(); });
   zip.pipe(res);
-  db.photos.forEach((p, i) => {
+  const photos = db.photos.slice();
+  for (const [i, p] of photos.entries()) {
     const author = (db.guests[p.guestId]?.name || 'ospite').replace(/[^\p{L}\p{N} _-]/gu, '');
-    zip.file(path.join(PHOTO_DIR, p.id + '.jpg'), { name: `${String(i + 1).padStart(3, '0')}-${author}.jpg` });
-  });
-  zip.finalize();
-});
+    const stream = await storage.getPhoto(p.id);
+    if (!stream) continue;
+    zip.append(stream, { name: `${String(i + 1).padStart(3, '0')}-${author}.jpg` });
+    // una foto alla volta: aspetta che sia stata scritta nello zip
+    await new Promise((ok, ko) => { zip.once('entry', ok); zip.once('error', ko); });
+  }
+  await zip.finalize();
+}));
 
 // QR code del sito (PNG) — per stampare i bigliettini
 app.get('/qr.png', async (req, res) => {
@@ -208,8 +226,18 @@ app.get('/qr.png', async (req, res) => {
   res.type('png').send(png);
 });
 
-app.listen(PORT, () => {
-  console.log(`📸 ${EVENT_NAME} — http://localhost:${PORT}`);
-  const t = revealTime();
-  console.log(`   Rivelazione: ${t ? t.toLocaleString('it-IT') : 'da decidere'} | ${SHOTS_PER_GUEST} scatti a testa`);
+// Avvio: prima si caricano i dati salvati. Se l'archivio non risponde il server
+// NON parte (meglio che ripartire vuoto e sovrascrivere le foto già salvate).
+(async () => {
+  const saved = await storage.loadDb();
+  if (saved) db = { ...db, ...saved };
+  app.listen(PORT, () => {
+    console.log(`📸 ${EVENT_NAME} — http://localhost:${PORT}`);
+    console.log(`   Archivio: ${storage.kind} | ${db.photos.length} foto, ${Object.keys(db.guests).length} ospiti`);
+    const t = revealTime();
+    console.log(`   Rivelazione: ${t ? t.toLocaleString('it-IT') : 'da decidere'} | ${SHOTS_PER_GUEST} scatti a testa`);
+  });
+})().catch(e => {
+  console.error('Impossibile leggere i dati salvati: controlla le impostazioni S3.', e);
+  process.exit(1);
 });
