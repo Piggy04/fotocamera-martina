@@ -1,0 +1,20 @@
+{
+  "name": "fotocamera-evento",
+  "version": "1.0.0",
+  "description": "Fotocamera usa e getta condivisa per eventi: QR code, scatti limitati, foto svelate tutte insieme.",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "express": "^4.21.2",
+    "multer": "^1.4.5-lts.1",
+    "qrcode": "^1.5.4"
+  }
+}

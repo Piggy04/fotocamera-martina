@@ -1,0 +1,215 @@
+// Fotocamera usa e getta per eventi — server
+// Dati salvati su disco: DATA_DIR/db.json + DATA_DIR/photos/*.jpg
+
+const express = require('express');
+const multer = require('multer');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const QRCode = require('qrcode');
+const archiver = require('archiver');
+
+// ---------- Configurazione (variabili d'ambiente) ----------
+const PORT = process.env.PORT || 3000;
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
+const EVENT_NAME = process.env.EVENT_NAME || 'Il compleanno di Martina';
+const SHOTS_PER_GUEST = parseInt(process.env.SHOTS_PER_GUEST || '15', 10);
+// Data/ora in cui le foto diventano visibili a tutti (ISO, con fuso orario!).
+// Se non è impostata, la rivelazione è "da decidere": si sceglie dal pannello admin.
+const REVEAL_AT = process.env.REVEAL_AT ? new Date(process.env.REVEAL_AT) : null;
+const ADMIN_PIN = process.env.ADMIN_PIN || 'cambiami';
+const PUBLIC_URL = process.env.PUBLIC_URL || ''; // es. https://festa.onrender.com
+const MAX_GUESTS = parseInt(process.env.MAX_GUESTS || '60', 10);
+
+const PHOTO_DIR = path.join(DATA_DIR, 'photos');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+fs.mkdirSync(PHOTO_DIR, { recursive: true });
+
+// ---------- "Database" JSON minimale (bastano e avanzano per ~30 persone) ----------
+let db = { guests: {}, photos: [], revealOverride: null };
+if (fs.existsSync(DB_FILE)) {
+  try { db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) }; }
+  catch (e) { console.error('db.json illeggibile, riparto vuoto', e); }
+}
+let saving = Promise.resolve();
+function saveDb() {
+  // scrittura atomica e serializzata
+  saving = saving.then(() => {
+    const tmp = DB_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(db, null, 1));
+    fs.renameSync(tmp, DB_FILE);
+  }).catch(e => console.error('Errore salvataggio db', e));
+  return saving;
+}
+
+// revealOverride: undefined/null = usa REVEAL_AT; 'tbd' = da decidere; altrimenti data ISO
+function revealTime() {
+  if (db.revealOverride === 'tbd') return null;
+  return db.revealOverride ? new Date(db.revealOverride) : REVEAL_AT;
+}
+function isRevealed() { const t = revealTime(); return !!t && Date.now() >= t.getTime(); }
+const revealIso = () => revealTime()?.toISOString() || null;
+function isAdmin(req) {
+  const pin = req.get('x-admin-pin') || req.query.pin;
+  return pin && pin === ADMIN_PIN;
+}
+function guestFrom(req) {
+  const id = req.get('x-guest-id');
+  return id && db.guests[id] ? { id, ...db.guests[id] } : null;
+}
+function shotsUsed(guestId) {
+  return db.photos.filter(p => p.guestId === guestId).length;
+}
+
+// ---------- App ----------
+const app = express();
+app.use(express.json({ limit: '200kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => cb(null, /^image\/(jpeg|png|webp|heic|heif)$/.test(file.mimetype)),
+});
+
+// Info evento
+app.get('/api/event', (req, res) => {
+  res.json({
+    name: EVENT_NAME,
+    shotsPerGuest: SHOTS_PER_GUEST,
+    revealAt: revealIso(),
+    revealed: isRevealed(),
+    serverNow: new Date().toISOString(),
+  });
+});
+
+// Registrazione ospite (solo nome)
+app.post('/api/guests', (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 40);
+  if (!name) return res.status(400).json({ error: 'Scrivi il tuo nome' });
+  if (Object.keys(db.guests).length >= MAX_GUESTS) return res.status(403).json({ error: 'Evento al completo' });
+  const id = crypto.randomUUID();
+  db.guests[id] = { name, createdAt: new Date().toISOString() };
+  saveDb();
+  res.json({ id, name });
+});
+
+app.get('/api/me', (req, res) => {
+  const g = guestFrom(req);
+  if (!g) return res.status(401).json({ error: 'Ospite sconosciuto' });
+  res.json({ id: g.id, name: g.name, used: shotsUsed(g.id), total: SHOTS_PER_GUEST });
+});
+
+// Caricamento di uno scatto
+app.post('/api/photos', upload.single('photo'), (req, res) => {
+  const g = guestFrom(req);
+  if (!g) return res.status(401).json({ error: 'Ospite sconosciuto' });
+  if (isRevealed()) return res.status(403).json({ error: 'Il rullino è chiuso: le foto sono già state svelate!' });
+  if (!req.file) return res.status(400).json({ error: 'Nessuna foto ricevuta' });
+  if (shotsUsed(g.id) >= SHOTS_PER_GUEST) return res.status(403).json({ error: 'Hai finito gli scatti!' });
+
+  // anteprima sfocata minuscola generata dal telefono (data URL) — è l'unica cosa visibile prima della rivelazione
+  let blur = String(req.body?.blur || '');
+  if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(blur) || blur.length > 6000) blur = '';
+
+  const id = crypto.randomBytes(8).toString('hex');
+  fs.writeFileSync(path.join(PHOTO_DIR, id + '.jpg'), req.file.buffer);
+  const photo = { id, guestId: g.id, takenAt: new Date().toISOString(), blur };
+  db.photos.push(photo);
+  saveDb();
+  res.json({ ok: true, id, used: shotsUsed(g.id), total: SHOTS_PER_GUEST });
+});
+
+// Elenco foto: prima della rivelazione solo anteprime sfocate
+app.get('/api/photos', (req, res) => {
+  const revealed = isRevealed() || isAdmin(req);
+  const list = db.photos
+    .slice()
+    .sort((a, b) => a.takenAt.localeCompare(b.takenAt))
+    .map(p => ({
+      id: p.id,
+      author: db.guests[p.guestId]?.name || '?',
+      takenAt: p.takenAt,
+      blur: p.blur,
+      url: revealed ? `/photo/${p.id}` : null,
+    }));
+  res.json({ revealed: isRevealed(), revealAt: revealIso(), photos: list });
+});
+
+// File foto: bloccato fino alla rivelazione (tranne admin)
+app.get('/photo/:id', (req, res) => {
+  if (!isRevealed() && !isAdmin(req)) return res.status(403).send('Non ancora!');
+  const id = String(req.params.id).replace(/[^a-f0-9]/g, '');
+  const file = path.join(PHOTO_DIR, id + '.jpg');
+  if (!fs.existsSync(file)) return res.sendStatus(404);
+  if (req.query.download) res.attachment(`foto-${id}.jpg`);
+  res.sendFile(file);
+});
+
+// ---------- Admin ----------
+app.get('/api/admin/stats', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
+  const guests = Object.entries(db.guests).map(([id, g]) => ({ name: g.name, used: shotsUsed(id) }));
+  res.json({ guests, totalPhotos: db.photos.length, revealAt: revealIso(), revealed: isRevealed() });
+});
+
+// Svela subito (o reimposta l'orario)
+app.post('/api/admin/reveal', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
+  if (req.body?.tbd) {
+    db.revealOverride = 'tbd'; // rimetti in attesa, data da decidere
+  } else {
+    const at = req.body?.at ? new Date(req.body.at) : new Date();
+    if (isNaN(at)) return res.status(400).json({ error: 'Data non valida' });
+    db.revealOverride = at.toISOString();
+  }
+  saveDb();
+  res.json({ revealAt: revealIso() });
+});
+
+// Azzera tutto (utile dopo la prova): cancella ospiti e foto
+app.post('/api/admin/reset', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
+  if (req.body?.confirm !== 'AZZERA') return res.status(400).json({ error: 'Conferma mancante' });
+  for (const p of db.photos) fs.rmSync(path.join(PHOTO_DIR, p.id + '.jpg'), { force: true });
+  db = { guests: {}, photos: [], revealOverride: 'tbd' };
+  saveDb();
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin/photos/:id', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
+  const i = db.photos.findIndex(p => p.id === req.params.id);
+  if (i < 0) return res.sendStatus(404);
+  const [p] = db.photos.splice(i, 1);
+  fs.rmSync(path.join(PHOTO_DIR, p.id + '.jpg'), { force: true });
+  saveDb();
+  res.json({ ok: true });
+});
+
+// Scarica tutte le foto in uno zip
+app.get('/api/admin/zip', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).send('PIN errato');
+  res.attachment('foto-evento.zip');
+  const zip = archiver('zip', { store: true });
+  zip.on('error', e => { console.error(e); res.end(); });
+  zip.pipe(res);
+  db.photos.forEach((p, i) => {
+    const author = (db.guests[p.guestId]?.name || 'ospite').replace(/[^\p{L}\p{N} _-]/gu, '');
+    zip.file(path.join(PHOTO_DIR, p.id + '.jpg'), { name: `${String(i + 1).padStart(3, '0')}-${author}.jpg` });
+  });
+  zip.finalize();
+});
+
+// QR code del sito (PNG) — per stampare i bigliettini
+app.get('/qr.png', async (req, res) => {
+  const url = PUBLIC_URL || `${req.protocol}://${req.get('host')}/`;
+  const png = await QRCode.toBuffer(url, { width: 600, margin: 1, color: { dark: '#5a1028', light: '#00000000' } });
+  res.type('png').send(png);
+});
+
+app.listen(PORT, () => {
+  console.log(`📸 ${EVENT_NAME} — http://localhost:${PORT}`);
+  const t = revealTime();
+  console.log(`   Rivelazione: ${t ? t.toLocaleString('it-IT') : 'da decidere'} | ${SHOTS_PER_GUEST} scatti a testa`);
+});

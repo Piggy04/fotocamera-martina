@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a0a10">
+  <title>Fotocamera dell'evento</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- Benvenuto -->
+  <section id="welcome" class="screen">
+    <div class="welcome-card">
+      <div class="logo">✦</div>
+      <h1 id="event-name">…</h1>
+      <p class="lead">Questa è la fotocamera usa e getta della festa 🎂<br>
+        Hai <b id="shots-total">15</b> scatti. Nessuno vedrà le foto fino
+        <b id="reveal-label">…</b>: poi le scopriremo tutte insieme.</p>
+      <form id="name-form">
+        <input id="name-input" maxlength="40" placeholder="Come ti chiami?" autocomplete="given-name" required>
+        <button class="btn primary" type="submit">Inizia a scattare</button>
+      </form>
+      <p class="err" id="welcome-err"></p>
+    </div>
+  </section>
+
+  <!-- Fotocamera -->
+  <section id="camera" class="screen hidden">
+    <div class="viewfinder">
+      <video id="video" playsinline autoplay muted></video>
+      <div class="flash" id="flash"></div>
+      <div class="vf-top">
+        <span id="hello"></span>
+        <button class="chip" id="to-gallery">Rullino ▸</button>
+      </div>
+      <div class="cam-msg" id="cam-msg"></div>
+    </div>
+    <div class="controls">
+      <div class="counter"><b id="shots-left">15</b><small>rimasti</small></div>
+      <button class="shutter" id="shutter" aria-label="Scatta"><span></span></button>
+      <button class="round" id="flip" aria-label="Cambia fotocamera">⟲</button>
+    </div>
+    <!-- Fallback se la fotocamera live non è disponibile -->
+    <input type="file" id="file-input" accept="image/*" capture="environment" hidden>
+  </section>
+
+  <!-- Galleria -->
+  <section id="gallery" class="screen hidden">
+    <header class="gal-head">
+      <button class="chip" id="to-camera">◂ Fotocamera</button>
+      <h2>Il rullino</h2>
+      <span class="count" id="photo-count"></span>
+    </header>
+    <div class="countdown" id="countdown"></div>
+    <div class="grid" id="grid"></div>
+  </section>
+
+  <!-- Lightbox -->
+  <div id="lightbox" class="hidden">
+    <img id="lb-img" alt="">
+    <div class="lb-bar">
+      <span id="lb-author"></span>
+      <a id="lb-dl" class="chip" download>Scarica</a>
+      <button class="chip" id="lb-close">Chiudi ✕</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

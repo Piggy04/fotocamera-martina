@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pannello organizzatori</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 20px; background: #faf6ee; color: #2b2318; }
+    h1 { font-weight: 600; } section { background: #fff; border-radius: 14px; padding: 16px 20px; margin: 14px 0; box-shadow: 0 1px 4px #0001; }
+    button, a.btn { background: #2b2318; color: #fff; border: 0; border-radius: 10px; padding: 10px 14px; font: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
+    input { font: inherit; padding: 9px; border-radius: 8px; border: 1px solid #ccc; }
+    table { width: 100%; border-collapse: collapse; } td { padding: 6px 4px; border-bottom: 1px solid #eee; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>📸 Pannello organizzatori</h1>
+  <section id="login">
+    <p>Inserisci il PIN admin (variabile <code>ADMIN_PIN</code>).</p>
+    <input id="pin" type="password" placeholder="PIN"> <button id="go">Entra</button>
+    <p id="err" style="color:#b3261e"></p>
+  </section>
+
+  <div id="panel" class="hidden">
+    <section>
+      <h3>Stato</h3>
+      <p id="status"></p>
+      <button id="reveal-now">Svela subito tutte le foto</button>
+      <p>oppure imposta un orario: <input type="datetime-local" id="reveal-at"> <button id="set-reveal">Salva</button></p>
+      <p><button id="tbd">Rimetti in attesa (data da decidere)</button></p>
+    </section>
+    <section>
+      <h3>Bigliettini con QR code</h3>
+      <p>Apri la pagina di stampa e stampa un bigliettino per ogni posto.</p>
+      <a class="btn" href="/stampa.html" target="_blank">Apri pagina di stampa</a>
+    </section>
+    <section>
+      <h3>Foto</h3>
+      <a class="btn" id="zip">Scarica tutte (zip)</a>
+    </section>
+    <section>
+      <h3>Azzera tutto</h3>
+      <p>Dopo la prova: cancella tutte le foto e gli ospiti e rimette la rivelazione "da decidere".</p>
+      <button id="reset" style="background:#b3261e">Cancella foto e ospiti</button>
+    </section>
+    <section>
+      <h3>Ospiti</h3>
+      <table id="guests"></table>
+    </section>
+  </div>
+
+<script>
+const $ = s => document.querySelector(s);
+let pin = sessionStorage.getItem('pin') || '';
+const H = () => ({ 'x-admin-pin': pin, 'content-type': 'application/json' });
+
+async function load() {
+  const r = await fetch('/api/admin/stats', { headers: H() });
+  if (!r.ok) { $('#err').textContent = 'PIN errato'; return; }
+  sessionStorage.setItem('pin', pin);
+  const d = await r.json();
+  $('#login').classList.add('hidden'); $('#panel').classList.remove('hidden');
+  $('#status').textContent = `${d.guests.length} ospiti, ${d.totalPhotos} foto. ` +
+    (d.revealed ? 'Foto SVELATE.' : d.revealAt ? `Rivelazione: ${new Date(d.revealAt).toLocaleString('it-IT')}` : 'Rivelazione: da decidere.');
+  $('#zip').href = '/api/admin/zip?pin=' + encodeURIComponent(pin);
+  const t = $('#guests'); t.innerHTML = '<tr><td><b>Nome</b></td><td><b>Scatti</b></td></tr>';
+  d.guests.sort((a, b) => b.used - a.used).forEach(g => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td></td><td></td>';
+    tr.children[0].textContent = g.name; tr.children[1].textContent = g.used;
+    t.append(tr);
+  });
+}
+async function reveal(at) {
+  await fetch('/api/admin/reveal', { method: 'POST', headers: H(), body: JSON.stringify(at === 'tbd' ? { tbd: true } : at ? { at } : {}) });
+  load();
+}
+$('#go').onclick = () => { pin = $('#pin').value; load(); };
+$('#reveal-now').onclick = () => confirm('Svelare ora tutte le foto a tutti?') && reveal();
+$('#set-reveal').onclick = () => $('#reveal-at').value && reveal(new Date($('#reveal-at').value).toISOString());
+$('#tbd').onclick = () => reveal('tbd');
+$('#reset').onclick = async () => {
+  if (prompt('Scrivi AZZERA per cancellare TUTTE le foto e gli ospiti') !== 'AZZERA') return;
+  await fetch('/api/admin/reset', { method: 'POST', headers: H(), body: JSON.stringify({ confirm: 'AZZERA' }) });
+  load();
+};
+if (pin) load();
+</script>
+</body>
+</html>

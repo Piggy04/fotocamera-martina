@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: fotocamera-martina
+    runtime: node
+    region: frankfurt
+    plan: starter            # serve un piano con disco persistente
+    buildCommand: npm install
+    startCommand: npm start
+    disk:
+      name: foto
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: DATA_DIR
+        value: /var/data
+      - key: EVENT_NAME
+        value: "Il compleanno di Martina"
+      - key: SHOTS_PER_GUEST
+        value: "15"
+      # REVEAL_AT non impostata = rivelazione "da decidere" (si sceglie dal pannello admin)
+      - key: ADMIN_PIN
+        generateValue: true
