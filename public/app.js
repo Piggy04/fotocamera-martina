@@ -226,7 +226,10 @@ function byPerson(photos) {
   }
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'it', { sensitivity: 'base' }));
 }
-function tile(p, revealed, onClick) {
+// orario dello scatto, es. "21:47"
+const fmtTime = iso => new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+// showName: false nella vista "Per persona", dove il nome è già sopra la striscia
+function tile(p, revealed, onClick, showName = true) {
   const b = document.createElement('button');
   b.className = 'tile' + (revealed ? '' : ' locked');
   const img = new Image();
@@ -235,7 +238,7 @@ function tile(p, revealed, onClick) {
   img.alt = revealed ? `Foto di ${p.author}` : 'Foto nascosta';
   b.append(img);
   b.insertAdjacentHTML('beforeend', `<span class="tag"></span>${revealed ? '' : '<span class="lock">🔒</span>'}`);
-  b.querySelector('.tag').textContent = p.author;
+  b.querySelector('.tag').textContent = showName ? `${p.author} · ${fmtTime(p.takenAt)}` : fmtTime(p.takenAt);
   if (onClick) b.onclick = onClick;
   return b;
 }
@@ -259,9 +262,10 @@ function renderGallery(revealed) {
     sec.innerHTML = '<div class="person-head"><h3><span></span><small></small></h3><button>▶ Guarda</button></div><div class="strip"></div>';
     sec.querySelector('h3 span').textContent = g.name;
     sec.querySelector('h3 small').textContent = `${g.photos.length} foto`;
-    sec.querySelector('.person-head button').onclick = () => startShow([g]);
+    // "Guarda": cartellino col nome, poi le sue foto
+    sec.querySelector('.person-head button').onclick = () => startShow([{ title: g.name, count: g.photos.length }, ...g.photos.map(p => ({ photo: p }))]);
     const strip = sec.querySelector('.strip');
-    for (const p of g.photos) { const i = index++; strip.append(tile(p, true, () => openLightbox(i))); }
+    for (const p of g.photos) { const i = index++; strip.append(tile(p, true, () => openLightbox(i), false)); }
     people.append(sec);
   }
 }
@@ -273,7 +277,9 @@ function setView(v) {
   $('#view-all').classList.toggle('on', v === 'all');
   renderGallery(true);
 }
-$('#play-all').onclick = () => startShow(byPerson(gal.photos));
+// slideshow completo: tutte le foto in ordine di scatto, persone mescolate
+$('#play-all').onclick = () => startShow(
+  gal.photos.slice().sort((a, b) => a.takenAt.localeCompare(b.takenAt)).map(p => ({ photo: p })));
 
 async function loadGallery() {
   clearInterval(timer);
@@ -334,6 +340,7 @@ function updateLb() {
   }
   preload(gal.list[lb.i + 2]?.url);
   $('#lb-author').textContent = `📷 ${p.author}`;
+  $('#lb-time').textContent = `ore ${fmtTime(p.takenAt)}`;
   $('#lb-pos').textContent = `${lb.i + 1} / ${gal.list.length}`;
   $('#lb-dl').href = p.url + '?download=1';
   $('#lb-prev').disabled = lb.i === 0;
@@ -361,10 +368,10 @@ window.addEventListener('resize', () => { // rotazione del telefono: resta sulla
 // ---------- Slideshow ----------
 const SHOW_PHOTO_MS = 4000, SHOW_TITLE_MS = 2500;
 const sh = { steps: [], i: 0, t: null, paused: false, idleT: null, wake: null };
-function startShow(groups) {
-  if (!groups.length) return;
-  // sequenza: cartellino col nome, poi le sue foto
-  sh.steps = groups.flatMap(g => [{ title: g.name, count: g.photos.length }, ...g.photos.map(p => ({ photo: p }))]);
+// steps: elenco di passi { photo } oppure { title, count } (cartellino col nome)
+function startShow(steps) {
+  if (!steps.length) return;
+  sh.steps = steps;
   sh.i = 0; sh.paused = false;
   $('#show-pause').textContent = '⏸';
   $('#show').classList.remove('hidden');
@@ -391,7 +398,7 @@ function showStep() {
     img.onload = () => { void img.offsetWidth; img.classList.add('on'); };
     if (img.src.endsWith(p.url) && img.complete) img.onload(); // stessa foto già caricata
     else img.src = p.url;
-    $('#show-name').textContent = `📷 ${p.author}`;
+    $('#show-name').textContent = `📷 ${p.author} · ${fmtTime(p.takenAt)}`;
     preload(sh.steps[sh.i + 1]?.photo?.url);
   }
   const ms = step.title ? SHOW_TITLE_MS : SHOW_PHOTO_MS;
