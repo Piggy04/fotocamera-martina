@@ -11,6 +11,10 @@
     input { font: inherit; padding: 9px; border-radius: 8px; border: 1px solid #ccc; }
     table { width: 100%; border-collapse: collapse; } td { padding: 6px 4px; border-bottom: 1px solid #eee; }
     .hidden { display: none; }
+    .bar { height: 14px; background: #eee; border-radius: 99px; overflow: hidden; margin: 8px 0; }
+    .bar div { height: 100%; background: #2e7d32; border-radius: 99px; transition: width .4s; }
+    .bar div.warn { background: #ef8f00; } .bar div.full { background: #b3261e; }
+    small { color: #666; }
   </style>
 </head>
 <body>
@@ -28,6 +32,12 @@
       <button id="reveal-now">Svela subito tutte le foto</button>
       <p>oppure imposta un orario: <input type="datetime-local" id="reveal-at"> <button id="set-reveal">Salva</button></p>
       <p><button id="tbd">Rimetti in attesa (data da decidere)</button></p>
+    </section>
+    <section>
+      <h3>Spazio usato</h3>
+      <p id="space-text"></p>
+      <div class="bar"><div id="space-bar"></div></div>
+      <small id="space-hint"></small>
     </section>
     <section>
       <h3>Bigliettini con QR code</h3>
@@ -62,6 +72,17 @@ async function load() {
   $('#login').classList.add('hidden'); $('#panel').classList.remove('hidden');
   $('#status').textContent = `${d.guests.length} ospiti, ${d.totalPhotos} foto. ` +
     (d.revealed ? 'Foto SVELATE.' : d.revealAt ? `Rivelazione: ${new Date(d.revealAt).toLocaleString('it-IT')}` : 'Rivelazione: da decidere.');
+  const mb = b => b >= 1073741824 ? (b / 1073741824).toFixed(b % 1073741824 ? 2 : 0) + ' GB'
+    : b >= 1048576 ? (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB'
+    : Math.round(b / 1024) + ' KB';
+  const pct = d.limitBytes ? d.usedBytes / d.limitBytes * 100 : 0;
+  $('#space-text').textContent = `${mb(d.usedBytes)} su ${mb(d.limitBytes)} (${pct.toFixed(1)}%)`;
+  const bar = $('#space-bar');
+  bar.style.width = Math.min(100, Math.max(pct, d.usedBytes ? 1 : 0)) + '%';
+  bar.className = pct >= 90 ? 'full' : pct >= 75 ? 'warn' : '';
+  $('#space-hint').textContent = d.totalPhotos
+    ? `Media ${mb(d.avgBytes)} a foto. Se tutti gli ospiti possibili usassero tutti gli scatti (${d.maxPhotos} foto): circa ${mb(d.avgBytes * d.maxPhotos)}.`
+    : 'Ancora nessuna foto.';
   $('#zip').href = '/api/admin/zip?pin=' + encodeURIComponent(pin);
   const t = $('#guests'); t.innerHTML = '<tr><td><b>Nome</b></td><td><b>Scatti</b></td></tr>';
   d.guests.sort((a, b) => b.used - a.used).forEach(g => {
@@ -85,6 +106,8 @@ $('#reset').onclick = async () => {
   load();
 };
 if (pin) load();
+// aggiornamento automatico ogni 30 s (comodo durante la festa)
+setInterval(() => { if (!document.hidden && !$("#panel").classList.contains("hidden")) load(); }, 30000);
 </script>
 </body>
 </html>

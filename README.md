@@ -26,6 +26,7 @@ Pensato per ~30 persone (fino a 60 di default, si cambia con `MAX_GUESTS`).
 | `PUBLIC_URL` | (indirizzo attuale) | URL nel QR code, es. `https://festa.onrender.com` |
 | `DATA_DIR` | ./data | Dove salvare foto e dati |
 | `MAX_GUESTS` | 60 | Limite iscrizioni |
+| `STORAGE_LIMIT_MB` | 1024 | Spazio dell'archivio, per l'indicatore nel pannello |
 
 ## Provarlo sul computer
 ```bash

@@ -21,6 +21,8 @@ const REVEAL_AT = process.env.REVEAL_AT ? new Date(process.env.REVEAL_AT) : null
 const ADMIN_PIN = process.env.ADMIN_PIN || 'cambiami';
 const PUBLIC_URL = process.env.PUBLIC_URL || ''; // es. https://festa.onrender.com
 const MAX_GUESTS = parseInt(process.env.MAX_GUESTS || '60', 10);
+// spazio dell'archivio, solo per l'indicatore nel pannello (Supabase gratis = 1 GB)
+const STORAGE_LIMIT_MB = parseInt(process.env.STORAGE_LIMIT_MB || '1024', 10);
 
 const storage = createStorage(process.env, DATA_DIR);
 
@@ -132,7 +134,8 @@ app.post('/api/photos', upload.fields([{ name: 'photo', maxCount: 1 }, { name: '
     await deletePhotoFiles({ id, hasThumb });
     return res.status(403).json({ error: 'Hai finito gli scatti!' });
   }
-  const photo = { id, guestId: g.id, takenAt: new Date().toISOString(), blur, hasThumb };
+  const bytes = file.size + (hasThumb ? thumb.size : 0);
+  const photo = { id, guestId: g.id, takenAt: new Date().toISOString(), blur, hasThumb, bytes };
   db.photos.push(photo);
   await saveDb();
   res.json({ ok: true, id, used: shotsUsed(g.id), total: SHOTS_PER_GUEST });
@@ -174,7 +177,13 @@ app.get('/photo/:id', wrap(async (req, res) => {
 app.get('/api/admin/stats', (req, res) => {
   if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
   const guests = Object.entries(db.guests).map(([id, g]) => ({ name: g.name, used: shotsUsed(id) }));
-  res.json({ guests, totalPhotos: db.photos.length, revealAt: revealIso(), revealed: isRevealed() });
+  const usedBytes = db.photos.reduce((t, p) => t + (p.bytes || 0), 0);
+  res.json({
+    guests, totalPhotos: db.photos.length, revealAt: revealIso(), revealed: isRevealed(),
+    usedBytes, limitBytes: STORAGE_LIMIT_MB * 1024 * 1024,
+    avgBytes: db.photos.length ? Math.round(usedBytes / db.photos.length) : 0,
+    maxPhotos: MAX_GUESTS * SHOTS_PER_GUEST,
+  });
 });
 
 // Svela subito (o reimposta l'orario)
