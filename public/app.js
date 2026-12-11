@@ -197,10 +197,70 @@ async function sendPhoto(canvas) {
 
 // ---------- Galleria ----------
 let timer;
+const gal = { photos: [], view: 'people', list: [] };
 async function openGallery() {
   show('gallery');
   await loadGallery();
 }
+// Foto raggruppate per persona: nomi in ordine alfabetico, foto in ordine di scatto
+function byPerson(photos) {
+  const map = new Map();
+  for (const p of photos) {
+    const k = p.author.trim().toLocaleLowerCase('it');
+    if (!map.has(k)) map.set(k, { name: p.author.trim(), photos: [] });
+    map.get(k).photos.push(p);
+  }
+  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'it', { sensitivity: 'base' }));
+}
+function tile(p, revealed, onClick) {
+  const b = document.createElement('button');
+  b.className = 'tile' + (revealed ? '' : ' locked');
+  const img = new Image();
+  img.loading = 'lazy';
+  img.src = revealed ? p.thumb : (p.blur || '');
+  img.alt = revealed ? `Foto di ${p.author}` : 'Foto nascosta';
+  b.append(img);
+  b.insertAdjacentHTML('beforeend', `<span class="tag"></span>${revealed ? '' : '<span class="lock">🔒</span>'}`);
+  b.querySelector('.tag').textContent = p.author;
+  if (onClick) b.onclick = onClick;
+  return b;
+}
+function renderGallery(revealed) {
+  const grid = $('#grid'), people = $('#people');
+  grid.innerHTML = ''; people.innerHTML = '';
+  const photos = gal.photos;
+  if (!photos.length) { grid.innerHTML = '<p class="empty">Ancora nessuno scatto. Inizia tu!</p>'; return; }
+  if (!revealed || gal.view === 'all') {
+    gal.list = photos;
+    photos.forEach((p, i) => grid.append(tile(p, revealed, revealed && (() => openLightbox(i)))));
+    return;
+  }
+  // vista "Per persona": nome sopra e le sue foto da scorrere
+  const groups = byPerson(photos);
+  gal.list = groups.flatMap(g => g.photos);
+  let index = 0;
+  for (const g of groups) {
+    const sec = document.createElement('section');
+    sec.className = 'person';
+    sec.innerHTML = '<div class="person-head"><h3><span></span><small></small></h3><button>▶ Guarda</button></div><div class="strip"></div>';
+    sec.querySelector('h3 span').textContent = g.name;
+    sec.querySelector('h3 small').textContent = `${g.photos.length} foto`;
+    sec.querySelector('.person-head button').onclick = () => startShow([g]);
+    const strip = sec.querySelector('.strip');
+    for (const p of g.photos) { const i = index++; strip.append(tile(p, true, () => openLightbox(i))); }
+    people.append(sec);
+  }
+}
+$('#view-people').onclick = () => setView('people');
+$('#view-all').onclick = () => setView('all');
+function setView(v) {
+  gal.view = v;
+  $('#view-people').classList.toggle('on', v === 'people');
+  $('#view-all').classList.toggle('on', v === 'all');
+  renderGallery(true);
+}
+$('#play-all').onclick = () => startShow(byPerson(gal.photos));
+
 async function loadGallery() {
   clearInterval(timer);
   const data = await api('/api/photos');
@@ -208,26 +268,13 @@ async function loadGallery() {
   const revealed = data.revealed;
   $('#to-camera').classList.toggle('hidden', revealed);
   $('#photo-count').textContent = `${data.photos.length} foto`;
-
-  const grid = $('#grid'); grid.innerHTML = '';
-  if (!data.photos.length) grid.innerHTML = '<p class="empty">Ancora nessuno scatto. Inizia tu!</p>';
-  for (const p of data.photos) {
-    const b = document.createElement('button');
-    b.className = 'tile' + (revealed ? '' : ' locked');
-    const img = new Image();
-    img.loading = 'lazy';
-    img.src = revealed ? p.thumb : (p.blur || '');
-    img.alt = revealed ? `Foto di ${p.author}` : 'Foto nascosta';
-    b.append(img);
-    b.insertAdjacentHTML('beforeend', `<span class="tag"></span>${revealed ? '' : '<span class="lock">🔒</span>'}`);
-    b.querySelector('.tag').textContent = p.author;
-    if (revealed) b.onclick = () => openLightbox(p);
-    grid.append(b);
-  }
+  $('#gal-tools').classList.toggle('hidden', !revealed || !data.photos.length);
+  gal.photos = data.photos;
+  renderGallery(revealed);
 
   const cd = $('#countdown');
   if (revealed) {
-    cd.innerHTML = 'Le foto sono state svelate! 🎉<br><small>Tocca una foto per ingrandirla e scaricarla</small>';
+    cd.innerHTML = 'Le foto sono state svelate! 🎉<br><small>Tocca una foto per ingrandirla, scorri per vedere le altre</small>';
   } else if (!data.revealAt) {
     cd.innerHTML = 'Le foto sono ancora segrete 🤫<b>✦ ✦ ✦</b><small>Le sveleremo tutte insieme, al momento giusto</small>';
   } else {
@@ -240,13 +287,149 @@ async function loadGallery() {
     tick(); timer = setInterval(tick, 1000);
   }
 }
-function openLightbox(p) {
-  $('#lb-img').src = p.url;
-  $('#lb-author').textContent = `📷 ${p.author}`;
-  $('#lb-dl').href = p.url + '?download=1';
+
+// ---------- Lightbox con scorrimento ----------
+const lb = { i: 0 };
+function preload(url) { if (url) { const im = new Image(); im.src = url; } }
+function openLightbox(i) {
+  lb.i = i;
+  showLb();
   $('#lightbox').classList.remove('hidden');
 }
-$('#lb-close').onclick = () => $('#lightbox').classList.add('hidden');
+function showLb() {
+  const p = gal.list[lb.i];
+  if (!p) return;
+  const img = $('#lb-img');
+  img.style.transform = ''; img.style.opacity = '';
+  img.src = p.url;
+  img.alt = `Foto di ${p.author}`;
+  $('#lb-author').textContent = `📷 ${p.author}`;
+  $('#lb-pos').textContent = `${lb.i + 1} / ${gal.list.length}`;
+  $('#lb-dl').href = p.url + '?download=1';
+  $('#lb-prev').disabled = lb.i === 0;
+  $('#lb-next').disabled = lb.i === gal.list.length - 1;
+  preload(gal.list[lb.i + 1]?.url); preload(gal.list[lb.i - 1]?.url);
+}
+function lbGo(d) {
+  const n = lb.i + d;
+  if (n < 0 || n >= gal.list.length) return;
+  lb.i = n; showLb();
+}
+function closeLb() { $('#lightbox').classList.add('hidden'); $('#lb-img').removeAttribute('src'); }
+$('#lb-close').onclick = closeLb;
+$('#lb-prev').onclick = () => lbGo(-1);
+$('#lb-next').onclick = () => lbGo(1);
+// scorrimento col dito
+(() => {
+  const stage = $('#lb-stage'), img = $('#lb-img');
+  let x0 = null, y0 = 0;
+  stage.addEventListener('touchstart', e => { if (e.touches.length === 1) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } }, { passive: true });
+  stage.addEventListener('touchmove', e => {
+    if (x0 === null) return;
+    const dx = e.touches[0].clientX - x0;
+    if (Math.abs(dx) > Math.abs(e.touches[0].clientY - y0)) { img.style.transition = 'none'; img.style.transform = `translateX(${dx}px)`; }
+  }, { passive: true });
+  stage.addEventListener('touchend', e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    img.style.transition = '';
+    if (dx < -60 && lb.i < gal.list.length - 1) lbGo(1);
+    else if (dx > 60 && lb.i > 0) lbGo(-1);
+    else img.style.transform = '';
+  });
+})();
+
+// ---------- Slideshow ----------
+const SHOW_PHOTO_MS = 4000, SHOW_TITLE_MS = 2500;
+const sh = { steps: [], i: 0, t: null, paused: false, idleT: null, wake: null };
+function startShow(groups) {
+  if (!groups.length) return;
+  // sequenza: cartellino col nome, poi le sue foto
+  sh.steps = groups.flatMap(g => [{ title: g.name, count: g.photos.length }, ...g.photos.map(p => ({ photo: p }))]);
+  sh.i = 0; sh.paused = false;
+  $('#show-pause').textContent = '⏸';
+  $('#show').classList.remove('hidden');
+  document.documentElement.requestFullscreen?.().catch(() => {});
+  navigator.wakeLock?.request('screen').then(w => sh.wake = w).catch(() => {});
+  wakeControls();
+  showStep();
+}
+function showStep() {
+  clearTimeout(sh.t);
+  const step = sh.steps[sh.i];
+  if (!step) return stopShow();
+  const img = $('#show-img'), title = $('#show-title');
+  if (step.title) {
+    $('#show-title-name').textContent = step.title;
+    $('#show-title-count').textContent = `${step.count} foto`;
+    title.classList.add('on'); img.classList.remove('on');
+    $('#show-name').textContent = '';
+    const next = sh.steps[sh.i + 1]; preload(next?.photo?.url);
+  } else {
+    title.classList.remove('on');
+    img.classList.remove('on');
+    const p = step.photo;
+    img.onload = () => { void img.offsetWidth; img.classList.add('on'); };
+    if (img.src.endsWith(p.url) && img.complete) img.onload(); // stessa foto già caricata
+    else img.src = p.url;
+    $('#show-name').textContent = `📷 ${p.author}`;
+    preload(sh.steps[sh.i + 1]?.photo?.url);
+  }
+  const ms = step.title ? SHOW_TITLE_MS : SHOW_PHOTO_MS;
+  const bar = $('#show-progress');
+  bar.style.transition = 'none'; bar.style.width = (sh.i / sh.steps.length * 100) + '%';
+  if (!sh.paused) {
+    requestAnimationFrame(() => { bar.style.transition = `width ${ms}ms linear`; bar.style.width = ((sh.i + 1) / sh.steps.length * 100) + '%'; });
+    sh.t = setTimeout(() => { sh.i++; showStep(); }, ms);
+  }
+}
+function stopShow() {
+  clearTimeout(sh.t); clearTimeout(sh.idleT);
+  $('#show').classList.add('hidden');
+  $('#show-img').removeAttribute('src');
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  sh.wake?.release().catch(() => {}); sh.wake = null;
+}
+function showGo(d) { sh.i = Math.max(0, Math.min(sh.steps.length - 1, sh.i + d)); showStep(); }
+function wakeControls() {
+  $('#show').classList.remove('idle');
+  clearTimeout(sh.idleT);
+  sh.idleT = setTimeout(() => $('#show').classList.add('idle'), 2500);
+}
+$('#show-prev').onclick = e => { e.stopPropagation(); showGo(-1); wakeControls(); };
+$('#show-next').onclick = e => { e.stopPropagation(); showGo(1); wakeControls(); };
+$('#show-close').onclick = e => { e.stopPropagation(); stopShow(); };
+$('#show-pause').onclick = e => {
+  e.stopPropagation();
+  sh.paused = !sh.paused;
+  $('#show-pause').textContent = sh.paused ? '▶' : '⏸';
+  showStep(); wakeControls();
+};
+$('#show').addEventListener('click', wakeControls);
+(() => { // scorrimento col dito anche nello slideshow
+  let x0 = null;
+  $('#show').addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
+  $('#show').addEventListener('touchend', e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (Math.abs(dx) > 60) showGo(dx < 0 ? 1 : -1);
+  });
+})();
+
+// tastiera (computer/TV)
+document.addEventListener('keydown', e => {
+  if (!$('#show').classList.contains('hidden')) {
+    if (e.key === 'ArrowRight') showGo(1);
+    else if (e.key === 'ArrowLeft') showGo(-1);
+    else if (e.key === ' ') $('#show-pause').click();
+    else if (e.key === 'Escape') stopShow();
+    wakeControls();
+  } else if (!$('#lightbox').classList.contains('hidden')) {
+    if (e.key === 'ArrowRight') lbGo(1);
+    else if (e.key === 'ArrowLeft') lbGo(-1);
+    else if (e.key === 'Escape') closeLb();
+  }
+});
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopCamera();

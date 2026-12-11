@@ -66,16 +66,43 @@
       <span class="count" id="photo-count"></span>
     </header>
     <div class="countdown" id="countdown"></div>
+    <div class="gal-tools hidden" id="gal-tools">
+      <div class="seg">
+        <button id="view-people" class="on">Per persona</button>
+        <button id="view-all">Tutte</button>
+      </div>
+      <button class="chip play" id="play-all">▶ Slideshow</button>
+    </div>
     <div class="grid" id="grid"></div>
+    <div id="people"></div>
   </section>
 
   <!-- Lightbox -->
   <div id="lightbox" class="hidden">
-    <img id="lb-img" alt="">
+    <div class="lb-stage" id="lb-stage">
+      <img id="lb-img" alt="">
+      <button class="lb-nav prev" id="lb-prev" aria-label="Foto precedente">‹</button>
+      <button class="lb-nav next" id="lb-next" aria-label="Foto successiva">›</button>
+    </div>
     <div class="lb-bar">
       <span id="lb-author"></span>
+      <span class="lb-pos" id="lb-pos"></span>
       <a id="lb-dl" class="chip" download>Scarica</a>
       <button class="chip" id="lb-close">Chiudi ✕</button>
+    </div>
+  </div>
+
+  <!-- Slideshow a schermo intero -->
+  <div id="show" class="hidden">
+    <div class="show-title" id="show-title"><small>Le foto di</small><span id="show-title-name"></span><em id="show-title-count"></em></div>
+    <img id="show-img" alt="">
+    <div class="show-name" id="show-name"></div>
+    <div class="show-progress"><div id="show-progress"></div></div>
+    <div class="show-controls" id="show-controls">
+      <button id="show-prev" aria-label="Indietro">⏮</button>
+      <button id="show-pause" aria-label="Pausa">⏸</button>
+      <button id="show-next" aria-label="Avanti">⏭</button>
+      <button id="show-close" aria-label="Chiudi">✕</button>
     </div>
   </div>
 
