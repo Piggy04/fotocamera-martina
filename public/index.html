@@ -16,6 +16,7 @@
       <p class="lead">Questa è la fotocamera usa e getta della festa 🎂<br>
         Hai <b id="shots-total">15</b> scatti. Nessuno vedrà le foto fino
         <b id="reveal-label">…</b>: poi le scopriremo tutte insieme.</p>
+      <p class="start-line hidden" id="start-line"></p>
       <form id="name-form">
         <input id="name-input" maxlength="40" placeholder="Come ti chiami?" autocomplete="given-name" required>
         <button class="btn primary" type="submit">Inizia a scattare</button>
@@ -34,6 +35,19 @@
         <button class="chip" id="to-gallery">Rullino ▸</button>
       </div>
       <div class="cam-msg" id="cam-msg"></div>
+      <!-- Prima dell'inizio della festa -->
+      <div class="wait hidden" id="wait">
+        <div>La festa inizia<b id="wait-when"></b>La fotocamera si apre tra<b id="wait-count"></b></div>
+      </div>
+      <!-- Anteprima dopo lo scatto: tieni o rifai -->
+      <div class="review hidden" id="review">
+        <img id="review-img" alt="Anteprima dello scatto">
+        <div class="review-bar">
+          <button class="btn ghost" id="retake">↺ Rifai</button>
+          <button class="btn keep" id="keep">Tieni ✓</button>
+        </div>
+        <p class="review-hint" id="review-hint"></p>
+      </div>
     </div>
     <div class="controls">
       <div class="counter"><b id="shots-left">15</b><small>rimasti</small></div>

@@ -1,6 +1,6 @@
 // Client: registrazione, fotocamera, galleria con rivelazione
 const $ = s => document.querySelector(s);
-const state = { event: null, guest: null, stream: null, facing: 'environment', clockSkew: 0, busy: false };
+const state = { event: null, guest: null, stream: null, facing: 'environment', clockSkew: 0, busy: false, pending: null };
 
 function show(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.add('hidden'));
@@ -32,6 +32,10 @@ async function init() {
   $('#event-name').textContent = state.event.name;
   $('#shots-total').textContent = state.event.shotsPerGuest;
   $('#reveal-label').textContent = state.event.revealAt ? 'a ' + fmtReveal(new Date(state.event.revealAt)) : 'al momento della sorpresa';
+  if (state.event.startAt) {
+    $('#start-line').textContent = `🎉 La festa inizia ${fmtReveal(new Date(state.event.startAt))}`;
+    $('#start-line').classList.remove('hidden');
+  }
 
   const saved = JSON.parse(localStorage.getItem('guest') || 'null');
   if (saved) {
@@ -57,10 +61,26 @@ $('#name-form').addEventListener('submit', async e => {
 });
 
 // ---------- Fotocamera ----------
+let waitTimer;
+const notStarted = () => state.event.startAt && now() < new Date(state.event.startAt);
+function updateWait() {
+  clearInterval(waitTimer);
+  const box = $('#wait');
+  if (!notStarted()) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  $('#wait-when').textContent = fmtReveal(new Date(state.event.startAt));
+  const tick = () => {
+    const ms = new Date(state.event.startAt) - now();
+    if (ms <= 0) { clearInterval(waitTimer); box.classList.add('hidden'); updateCounter(); toast('La festa è iniziata: scatta! 📸'); return; }
+    const d = Math.floor(ms / 864e5), h = Math.floor(ms / 3.6e6) % 24, m = Math.floor(ms / 6e4) % 60, s = Math.floor(ms / 1000) % 60;
+    $('#wait-count').textContent = (d ? `${d}g ` : '') + `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+  };
+  tick(); waitTimer = setInterval(tick, 1000);
+}
 function updateCounter() {
   const left = state.guest.total - state.guest.used;
   $('#shots-left').textContent = left;
-  $('#shutter').disabled = left <= 0;
+  $('#shutter').disabled = left <= 0 || notStarted();
   $('#cam-msg').textContent = left <= 0 ? 'Rullino finito! Le tue foto aspettano la rivelazione ✨' : '';
 }
 async function openCamera() {
@@ -68,6 +88,7 @@ async function openCamera() {
   show('camera');
   $('#hello').textContent = `Ciao ${state.guest.name}`;
   updateCounter();
+  updateWait();
   await startCamera();
 }
 async function startCamera() {
@@ -104,7 +125,7 @@ $('#shutter').onclick = async () => {
   if (state.facing === 'user') { ctx.translate(c.width, 0); ctx.scale(-1, 1); }
   ctx.drawImage(v, 0, 0);
   flash();
-  await sendPhoto(c);
+  review(c);
 };
 $('#file-input').onchange = async e => {
   const file = e.target.files[0]; e.target.value = '';
@@ -113,7 +134,33 @@ $('#file-input').onchange = async e => {
   const c = document.createElement('canvas');
   c.width = img.width; c.height = img.height;
   c.getContext('2d').drawImage(img, 0, 0);
-  await sendPhoto(c);
+  review(c);
+};
+
+// Anteprima: lo scatto conta solo se lo tieni
+function review(canvas) {
+  state.pending = canvas;
+  $('#review-img').src = scaled(canvas, 1200).toDataURL('image/jpeg', 0.85);
+  const left = state.guest.total - state.guest.used;
+  $('#keep').textContent = `Tieni ✓`;
+  $('#review-hint').textContent = left - 1 > 0
+    ? `Se la tieni ne restano ${left - 1}. Se la rifai non perdi niente.`
+    : 'È il tuo ultimo scatto! Se la rifai non perdi niente.';
+  $('#keep').disabled = false;
+  $('#review').classList.remove('hidden');
+}
+function closeReview() {
+  state.pending = null;
+  $('#review').classList.add('hidden');
+  $('#review-img').removeAttribute('src');
+}
+$('#retake').onclick = closeReview;
+$('#keep').onclick = async () => {
+  if (!state.pending || state.busy) return;
+  $('#keep').disabled = true; $('#keep').textContent = 'Salvo…';
+  const ok = await sendPhoto(state.pending);
+  if (ok) closeReview();
+  else { $('#keep').disabled = false; $('#keep').textContent = 'Riprova a salvare'; }
 };
 function flash() {
   const f = $('#flash'); f.classList.add('on');
@@ -140,9 +187,12 @@ async function sendPhoto(canvas) {
     fd.append('photo', blob, 'scatto.jpg');
     const res = await api('/api/photos', { method: 'POST', body: fd });
     state.guest.used = res.used;
-    toast(`Scattata! Ne restano ${res.total - res.used}`);
+    toast(`Salvata! Ne restano ${res.total - res.used}`);
+    state.busy = false; updateCounter();
+    return true;
   } catch (e) { toast(e.message); }
   state.busy = false; updateCounter();
+  return false;
 }
 
 // ---------- Galleria ----------

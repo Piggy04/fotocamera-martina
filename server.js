@@ -18,6 +18,8 @@ const SHOTS_PER_GUEST = parseInt(process.env.SHOTS_PER_GUEST || '15', 10);
 // Data/ora in cui le foto diventano visibili a tutti (ISO, con fuso orario!).
 // Se non è impostata, la rivelazione è "da decidere": si sceglie dal pannello admin.
 const REVEAL_AT = process.env.REVEAL_AT ? new Date(process.env.REVEAL_AT) : null;
+// Inizio festa: prima di quest'ora la fotocamera resta chiusa. Vuota = sempre aperta.
+const START_AT = process.env.START_AT ? new Date(process.env.START_AT) : null;
 const ADMIN_PIN = process.env.ADMIN_PIN || 'cambiami';
 const PUBLIC_URL = process.env.PUBLIC_URL || ''; // es. https://festa.onrender.com
 const MAX_GUESTS = parseInt(process.env.MAX_GUESTS || '60', 10);
@@ -28,7 +30,7 @@ const storage = createStorage(process.env, DATA_DIR);
 
 // ---------- "Database" JSON minimale (bastano e avanzano per ~30 persone) ----------
 // Tenuto in memoria e salvato (db.json) nell'archivio dopo ogni modifica.
-let db = { guests: {}, photos: [], revealOverride: null };
+let db = { guests: {}, photos: [], revealOverride: null, startOverride: null };
 
 // Salvataggi in fila: se arrivano più modifiche insieme, il salvataggio successivo
 // le include tutte. La promessa restituita si risolve quando la modifica è al sicuro.
@@ -52,6 +54,14 @@ const wrap = fn => (req, res, next) => fn(req, res, next).catch(e => {
   console.error(e);
   if (!res.headersSent) res.status(500).json({ error: 'Errore del server, riprova tra poco' });
 });
+
+// startOverride: null = usa START_AT; 'none' = nessun orario; altrimenti data ISO
+function startTime() {
+  if (db.startOverride === 'none') return null;
+  return db.startOverride ? new Date(db.startOverride) : START_AT;
+}
+const startIso = () => startTime()?.toISOString() || null;
+const hasStarted = () => { const t = startTime(); return !t || Date.now() >= t.getTime(); };
 
 // revealOverride: undefined/null = usa REVEAL_AT; 'tbd' = da decidere; altrimenti data ISO
 function revealTime() {
@@ -90,6 +100,7 @@ app.get('/api/event', (req, res) => {
     shotsPerGuest: SHOTS_PER_GUEST,
     revealAt: revealIso(),
     revealed: isRevealed(),
+    startAt: startIso(),
     serverNow: new Date().toISOString(),
   });
 });
@@ -118,6 +129,7 @@ app.post('/api/photos', upload.fields([{ name: 'photo', maxCount: 1 }, { name: '
   const g = guestFrom(req);
   if (!g) return res.status(401).json({ error: 'Ospite sconosciuto' });
   if (isRevealed()) return res.status(403).json({ error: 'Il rullino è chiuso: le foto sono già state svelate!' });
+  if (!hasStarted()) return res.status(403).json({ error: 'La festa non è ancora iniziata: la fotocamera si apre all\'inizio!' });
   if (!file) return res.status(400).json({ error: 'Nessuna foto ricevuta' });
   if (shotsUsed(g.id) >= SHOTS_PER_GUEST) return res.status(403).json({ error: 'Hai finito gli scatti!' });
 
@@ -179,7 +191,7 @@ app.get('/api/admin/stats', (req, res) => {
   const guests = Object.entries(db.guests).map(([id, g]) => ({ name: g.name, used: shotsUsed(id) }));
   const usedBytes = db.photos.reduce((t, p) => t + (p.bytes || 0), 0);
   res.json({
-    guests, totalPhotos: db.photos.length, revealAt: revealIso(), revealed: isRevealed(),
+    guests, totalPhotos: db.photos.length, revealAt: revealIso(), revealed: isRevealed(), startAt: startIso(),
     usedBytes, limitBytes: STORAGE_LIMIT_MB * 1024 * 1024,
     avgBytes: db.photos.length ? Math.round(usedBytes / db.photos.length) : 0,
     maxPhotos: MAX_GUESTS * SHOTS_PER_GUEST,
@@ -200,12 +212,25 @@ app.post('/api/admin/reveal', wrap(async (req, res) => {
   res.json({ revealAt: revealIso() });
 }));
 
+// Ora di inizio festa (o nessuna)
+app.post('/api/admin/start', wrap(async (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
+  if (req.body?.clear) db.startOverride = 'none';
+  else {
+    const at = new Date(req.body?.at);
+    if (isNaN(at)) return res.status(400).json({ error: 'Data non valida' });
+    db.startOverride = at.toISOString();
+  }
+  await saveDb();
+  res.json({ startAt: startIso() });
+}));
+
 // Azzera tutto (utile dopo la prova): cancella ospiti e foto
 app.post('/api/admin/reset', wrap(async (req, res) => {
   if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
   if (req.body?.confirm !== 'AZZERA') return res.status(400).json({ error: 'Conferma mancante' });
   const old = db.photos;
-  db = { guests: {}, photos: [], revealOverride: 'tbd' };
+  db = { guests: {}, photos: [], revealOverride: 'tbd', startOverride: db.startOverride }; // l'ora di inizio resta
   await saveDb();
   for (const p of old) await deletePhotoFiles(p).catch(e => console.error(e));
   res.json({ ok: true });

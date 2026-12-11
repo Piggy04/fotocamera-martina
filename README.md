@@ -22,6 +22,7 @@ Pensato per ~30 persone (fino a 60 di default, si cambia con `MAX_GUESTS`).
 | `EVENT_NAME` | Il compleanno di Martina | Titolo mostrato agli ospiti |
 | `SHOTS_PER_GUEST` | 15 | Scatti a testa |
 | `REVEAL_AT` | (da decidere) | Es. `2027-06-13T12:00:00+02:00` — **metti sempre il fuso orario** |
+| `START_AT` | (nessuno) | Inizio festa, es. `2026-12-22T20:30:00+01:00`: prima la fotocamera è chiusa. Si cambia anche dal pannello |
 | `ADMIN_PIN` | cambiami | PIN del pannello organizzatori |
 | `PUBLIC_URL` | (indirizzo attuale) | URL nel QR code, es. `https://festa.onrender.com` |
 | `DATA_DIR` | ./data | Dove salvare foto e dati |

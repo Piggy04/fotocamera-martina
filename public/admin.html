@@ -34,6 +34,13 @@
       <p><button id="tbd">Rimetti in attesa (data da decidere)</button></p>
     </section>
     <section>
+      <h3>Inizio festa</h3>
+      <p id="start-status"></p>
+      <p>Prima di quest'ora gli ospiti possono scrivere il nome, ma la fotocamera resta chiusa (si vede il conto alla rovescia).</p>
+      <p><input type="datetime-local" id="start-at"> <button id="set-start">Salva</button></p>
+      <p><button id="clear-start">Nessun orario (fotocamera sempre aperta)</button></p>
+    </section>
+    <section>
       <h3>Spazio usato</h3>
       <p id="space-text"></p>
       <div class="bar"><div id="space-bar"></div></div>
@@ -83,6 +90,9 @@ async function load() {
   $('#space-hint').textContent = d.totalPhotos
     ? `Media ${mb(d.avgBytes)} a foto. Se tutti gli ospiti possibili usassero tutti gli scatti (${d.maxPhotos} foto): circa ${mb(d.avgBytes * d.maxPhotos)}.`
     : 'Ancora nessuna foto.';
+  $('#start-status').textContent = d.startAt
+    ? `Inizio: ${new Date(d.startAt).toLocaleString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}`
+    : 'Nessun orario di inizio: la fotocamera è sempre aperta.';
   $('#zip').href = '/api/admin/zip?pin=' + encodeURIComponent(pin);
   const t = $('#guests'); t.innerHTML = '<tr><td><b>Nome</b></td><td><b>Scatti</b></td></tr>';
   d.guests.sort((a, b) => b.used - a.used).forEach(g => {
@@ -100,6 +110,13 @@ $('#go').onclick = () => { pin = $('#pin').value; load(); };
 $('#reveal-now').onclick = () => confirm('Svelare ora tutte le foto a tutti?') && reveal();
 $('#set-reveal').onclick = () => $('#reveal-at').value && reveal(new Date($('#reveal-at').value).toISOString());
 $('#tbd').onclick = () => reveal('tbd');
+async function setStart(body) {
+  const r = await fetch('/api/admin/start', { method: 'POST', headers: H(), body: JSON.stringify(body) });
+  if (!r.ok) alert((await r.json()).error || 'Errore');
+  load();
+}
+$('#set-start').onclick = () => $('#start-at').value && setStart({ at: new Date($('#start-at').value).toISOString() });
+$('#clear-start').onclick = () => setStart({ clear: true });
 $('#reset').onclick = async () => {
   if (prompt('Scrivi AZZERA per cancellare TUTTE le foto e gli ospiti') !== 'AZZERA') return;
   await fetch('/api/admin/reset', { method: 'POST', headers: H(), body: JSON.stringify({ confirm: 'AZZERA' }) });
