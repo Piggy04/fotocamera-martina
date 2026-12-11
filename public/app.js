@@ -96,7 +96,7 @@ async function startCamera() {
   if (!navigator.mediaDevices?.getUserMedia) return; // useremo il file input
   try {
     state.stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: state.facing, width: { ideal: 2560 }, height: { ideal: 1920 } }, audio: false,
+      video: { facingMode: state.facing, width: { ideal: 4096 }, height: { ideal: 3072 } }, audio: false,
     });
     const v = $('#video');
     v.srcObject = state.stream;
@@ -174,11 +174,25 @@ function scaled(src, maxSide) {
   c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
   return c;
 }
+// Foto finale: la qualità più alta possibile restando sotto ~1 MB
+const MAX_PHOTO_BYTES = 1024 * 1024;
+const toJpeg = (c, q) => new Promise(r => c.toBlob(r, 'image/jpeg', q));
+async function encodePhoto(canvas) {
+  let best = null;
+  for (const side of [3000, 2400, 2000]) {
+    const c = scaled(canvas, side);
+    for (const q of [0.92, 0.86, 0.8, 0.74]) {
+      const b = await toJpeg(c, q);
+      if (b.size <= MAX_PHOTO_BYTES) return b;
+      if (!best || b.size < best.size) best = b;
+    }
+  }
+  return best; // caso estremo: la più piccola ottenuta
+}
 async function sendPhoto(canvas) {
   state.busy = true; $('#shutter').disabled = true;
   try {
-    const full = scaled(canvas, 2000);
-    const blob = await new Promise(r => full.toBlob(r, 'image/jpeg', 0.85));
+    const blob = await encodePhoto(canvas);
     const blur = scaled(canvas, 24).toDataURL('image/jpeg', 0.5); // anteprima minuscola, verrà sfocata
     const fd = new FormData();
     fd.append('blur', blur);

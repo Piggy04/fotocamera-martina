@@ -80,7 +80,7 @@ poi impiega ~30-50 s). Durante la festa puoi tenerlo sveglio con un ping (es. Up
 su `/api/event`), ma attenzione: le 750 ore gratuite al mese sono **per tutto l'account**,
 quindi tieni sveglio un solo servizio alla volta, e solo quando serve.
 
-30 ospiti × 15 foto × ~600 KB ≈ 270 MB: 1 GB basta.
+Ogni foto è salvata alla qualità più alta che resta sotto ~1 MB (fino a 3000 px). 30 ospiti × 15 foto ≈ 450 MB: 1 GB basta. Con molti più ospiti abbassa `MAX_GUESTS` (es. 45 → ~700 MB al massimo).
 
 ## Ospitarlo sul proprio NAS con Docker (es. TerraMaster TOS 6)
 
