@@ -302,56 +302,61 @@ async function loadGallery() {
   }
 }
 
-// ---------- Lightbox con scorrimento ----------
-const lb = { i: 0 };
+// ---------- Lightbox: carosello con swipe ----------
+// Ogni foto è una "pagina" larga quanto lo schermo: lo scorrimento è quello nativo
+// del telefono (segue il dito). Si caricano solo la foto visibile e le vicine.
+const lb = { i: 0, slides: [] };
 function preload(url) { if (url) { const im = new Image(); im.src = url; } }
 function openLightbox(i) {
-  lb.i = i;
-  showLb();
+  const track = $('#lb-track');
+  track.innerHTML = '';
+  lb.slides = gal.list.map(p => {
+    const d = document.createElement('div');
+    d.className = 'lb-slide';
+    const img = new Image();
+    img.alt = `Foto di ${p.author}`;
+    img.decoding = 'async';
+    d.append(img);
+    track.append(d);
+    return img;
+  });
   $('#lightbox').classList.remove('hidden');
+  lb.i = i;
+  track.scrollLeft = i * track.clientWidth; // subito sulla foto toccata, senza animazione
+  updateLb();
 }
-function showLb() {
+function updateLb() {
   const p = gal.list[lb.i];
   if (!p) return;
-  const img = $('#lb-img');
-  img.style.transform = ''; img.style.opacity = '';
-  img.src = p.url;
-  img.alt = `Foto di ${p.author}`;
+  for (let k = lb.i - 1; k <= lb.i + 1; k++) {
+    const img = lb.slides[k];
+    if (img && !img.src) img.src = gal.list[k].url;
+  }
+  preload(gal.list[lb.i + 2]?.url);
   $('#lb-author').textContent = `📷 ${p.author}`;
   $('#lb-pos').textContent = `${lb.i + 1} / ${gal.list.length}`;
   $('#lb-dl').href = p.url + '?download=1';
   $('#lb-prev').disabled = lb.i === 0;
   $('#lb-next').disabled = lb.i === gal.list.length - 1;
-  preload(gal.list[lb.i + 1]?.url); preload(gal.list[lb.i - 1]?.url);
 }
+$('#lb-track').addEventListener('scroll', () => {
+  const t = $('#lb-track');
+  const i = Math.round(t.scrollLeft / t.clientWidth);
+  if (i !== lb.i && i >= 0 && i < gal.list.length) { lb.i = i; updateLb(); }
+}, { passive: true });
 function lbGo(d) {
   const n = lb.i + d;
   if (n < 0 || n >= gal.list.length) return;
-  lb.i = n; showLb();
+  const t = $('#lb-track');
+  t.scrollTo({ left: n * t.clientWidth, behavior: 'smooth' });
 }
-function closeLb() { $('#lightbox').classList.add('hidden'); $('#lb-img').removeAttribute('src'); }
+function closeLb() { $('#lightbox').classList.add('hidden'); $('#lb-track').innerHTML = ''; lb.slides = []; }
 $('#lb-close').onclick = closeLb;
 $('#lb-prev').onclick = () => lbGo(-1);
 $('#lb-next').onclick = () => lbGo(1);
-// scorrimento col dito
-(() => {
-  const stage = $('#lb-stage'), img = $('#lb-img');
-  let x0 = null, y0 = 0;
-  stage.addEventListener('touchstart', e => { if (e.touches.length === 1) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } }, { passive: true });
-  stage.addEventListener('touchmove', e => {
-    if (x0 === null) return;
-    const dx = e.touches[0].clientX - x0;
-    if (Math.abs(dx) > Math.abs(e.touches[0].clientY - y0)) { img.style.transition = 'none'; img.style.transform = `translateX(${dx}px)`; }
-  }, { passive: true });
-  stage.addEventListener('touchend', e => {
-    if (x0 === null) return;
-    const dx = e.changedTouches[0].clientX - x0; x0 = null;
-    img.style.transition = '';
-    if (dx < -60 && lb.i < gal.list.length - 1) lbGo(1);
-    else if (dx > 60 && lb.i > 0) lbGo(-1);
-    else img.style.transform = '';
-  });
-})();
+window.addEventListener('resize', () => { // rotazione del telefono: resta sulla stessa foto
+  if (!$('#lightbox').classList.contains('hidden')) { const t = $('#lb-track'); t.scrollLeft = lb.i * t.clientWidth; }
+});
 
 // ---------- Slideshow ----------
 const SHOW_PHOTO_MS = 4000, SHOW_TITLE_MS = 2500;
