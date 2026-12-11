@@ -1,0 +1,16 @@
+# Fotocamera usa e getta — da usare su NAS (es. TerraMaster TOS 6 → Docker Manager → Progetto)
+services:
+  fotocamera:
+    build: .
+    container_name: fotocamera-martina
+    restart: unless-stopped
+    ports:
+      - "8090:3000"          # sul NAS: http://IP-DEL-NAS:8090
+    volumes:
+      - ./data:/data         # foto e dati restano qui, anche se il container viene ricreato
+    environment:
+      EVENT_NAME: "Il compleanno di Martina"
+      SHOTS_PER_GUEST: "15"
+      ADMIN_PIN: "cambiami"  # <-- cambialo!
+      PUBLIC_URL: ""         # indirizzo pubblico (quello del QR), es. https://...
+      TZ: Europe/Rome

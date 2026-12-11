@@ -42,6 +42,10 @@ function saveDb() {
   return pending;
 }
 // piccolo aiuto per le route async: gli errori diventano un 500 leggibile
+const deletePhotoFiles = async p => {
+  await storage.deletePhoto(p.id);
+  if (p.hasThumb) await storage.deletePhoto(p.id + '-t');
+};
 const wrap = fn => (req, res, next) => fn(req, res, next).catch(e => {
   console.error(e);
   if (!res.headersSent) res.status(500).json({ error: 'Errore del server, riprova tra poco' });
@@ -73,7 +77,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+  limits: { fileSize: 8 * 1024 * 1024, files: 2 },
   fileFilter: (req, file, cb) => cb(null, /^image\/(jpeg|png|webp|heic|heif)$/.test(file.mimetype)),
 });
 
@@ -106,11 +110,13 @@ app.get('/api/me', (req, res) => {
 });
 
 // Caricamento di uno scatto
-app.post('/api/photos', upload.single('photo'), wrap(async (req, res) => {
+app.post('/api/photos', upload.fields([{ name: 'photo', maxCount: 1 }, { name: 'thumb', maxCount: 1 }]), wrap(async (req, res) => {
+  const file = req.files?.photo?.[0];
+  const thumb = req.files?.thumb?.[0];
   const g = guestFrom(req);
   if (!g) return res.status(401).json({ error: 'Ospite sconosciuto' });
   if (isRevealed()) return res.status(403).json({ error: 'Il rullino è chiuso: le foto sono già state svelate!' });
-  if (!req.file) return res.status(400).json({ error: 'Nessuna foto ricevuta' });
+  if (!file) return res.status(400).json({ error: 'Nessuna foto ricevuta' });
   if (shotsUsed(g.id) >= SHOTS_PER_GUEST) return res.status(403).json({ error: 'Hai finito gli scatti!' });
 
   // anteprima sfocata minuscola generata dal telefono (data URL) — è l'unica cosa visibile prima della rivelazione
@@ -118,12 +124,15 @@ app.post('/api/photos', upload.single('photo'), wrap(async (req, res) => {
   if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(blur) || blur.length > 6000) blur = '';
 
   const id = crypto.randomBytes(8).toString('hex');
-  await storage.putPhoto(id, req.file.buffer);
+  await storage.putPhoto(id, file.buffer);
+  // miniatura (~480px) per il rullino: fa risparmiare molta banda dopo la rivelazione
+  const hasThumb = !!thumb && thumb.size < 300 * 1024;
+  if (hasThumb) await storage.putPhoto(id + '-t', thumb.buffer);
   if (shotsUsed(g.id) >= SHOTS_PER_GUEST) { // due scatti arrivati insieme
-    await storage.deletePhoto(id);
+    await deletePhotoFiles({ id, hasThumb });
     return res.status(403).json({ error: 'Hai finito gli scatti!' });
   }
-  const photo = { id, guestId: g.id, takenAt: new Date().toISOString(), blur };
+  const photo = { id, guestId: g.id, takenAt: new Date().toISOString(), blur, hasThumb };
   db.photos.push(photo);
   await saveDb();
   res.json({ ok: true, id, used: shotsUsed(g.id), total: SHOTS_PER_GUEST });
@@ -141,6 +150,7 @@ app.get('/api/photos', (req, res) => {
       takenAt: p.takenAt,
       blur: p.blur,
       url: revealed ? `/photo/${p.id}` : null,
+      thumb: revealed ? `/photo/${p.id}${p.hasThumb ? '?size=thumb' : ''}` : null,
     }));
   res.json({ revealed: isRevealed(), revealAt: revealIso(), photos: list });
 });
@@ -149,8 +159,10 @@ app.get('/api/photos', (req, res) => {
 app.get('/photo/:id', wrap(async (req, res) => {
   if (!isRevealed() && !isAdmin(req)) return res.status(403).send('Non ancora!');
   const id = String(req.params.id).replace(/[^a-f0-9]/g, '');
-  if (!db.photos.some(p => p.id === id)) return res.sendStatus(404);
-  const stream = await storage.getPhoto(id);
+  const photo = db.photos.find(p => p.id === id);
+  if (!photo) return res.sendStatus(404);
+  const small = req.query.size === 'thumb' && photo.hasThumb;
+  const stream = await storage.getPhoto(small ? id + '-t' : id);
   if (!stream) return res.sendStatus(404);
   res.type('jpeg').set('Cache-Control', 'private, max-age=86400');
   if (req.query.download) res.attachment(`foto-${id}.jpg`);
@@ -186,7 +198,7 @@ app.post('/api/admin/reset', wrap(async (req, res) => {
   const old = db.photos;
   db = { guests: {}, photos: [], revealOverride: 'tbd' };
   await saveDb();
-  for (const p of old) await storage.deletePhoto(p.id).catch(e => console.error(e));
+  for (const p of old) await deletePhotoFiles(p).catch(e => console.error(e));
   res.json({ ok: true });
 }));
 
@@ -196,7 +208,7 @@ app.delete('/api/admin/photos/:id', wrap(async (req, res) => {
   if (i < 0) return res.sendStatus(404);
   const [p] = db.photos.splice(i, 1);
   await saveDb();
-  await storage.deletePhoto(p.id);
+  await deletePhotoFiles(p);
   res.json({ ok: true });
 }));
 

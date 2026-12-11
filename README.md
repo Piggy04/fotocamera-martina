@@ -80,6 +80,26 @@ quindi tieni sveglio un solo servizio alla volta, e solo quando serve.
 
 30 ospiti × 15 foto × ~600 KB ≈ 270 MB: 1 GB basta.
 
+## Ospitarlo sul proprio NAS con Docker (es. TerraMaster TOS 6)
+
+Nel progetto ci sono `Dockerfile` e `docker-compose.yml`.
+
+1. Copia la cartella del progetto sul NAS (es. `/Volume1/docker/fotocamera`).
+2. In `docker-compose.yml` cambia almeno `ADMIN_PIN`.
+3. TOS 6 → **Docker Manager** → **Progetto (Compose)** → crea un progetto puntando a quella cartella
+   e avvialo. In alternativa, via SSH: `docker compose up -d --build`.
+4. In casa il sito risponde su `http://IP-DEL-NAS:8090`.
+5. Foto e dati finiscono nella sottocartella `data/` (lasciala fuori dai cestini/snapshot che cancellano).
+
+Per farlo raggiungere dagli ospiti (che useranno i dati mobili) serve un indirizzo pubblico **HTTPS**:
+senza HTTPS la fotocamera dentro la pagina non parte (resta solo quella nativa del telefono).
+Strade possibili: Tailscale Funnel o Cloudflare Tunnel (niente porte da aprire sul router),
+oppure port forwarding + DDNS + certificato. Imposta poi `PUBLIC_URL` con quell'indirizzo
+**prima** di stampare i QR.
+
+Banda: le foto caricate dagli ospiti usano il *download* di casa; dopo la rivelazione la galleria usa
+l'*upload*. Il rullino scarica solo miniature (~40 KB l'una), la foto intera solo quando la si apre.
+
 ## Consigli per il giorno
 - Fai una prova completa prima (scatto, "Svela subito", zip), poi nel pannello "Rimetti in attesa" e "Cancella foto e ospiti".
 - Dopo l'evento scarica lo zip dal pannello: è il tuo backup.

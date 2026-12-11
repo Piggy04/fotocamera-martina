@@ -135,6 +135,8 @@ async function sendPhoto(canvas) {
     const blur = scaled(canvas, 24).toDataURL('image/jpeg', 0.5); // anteprima minuscola, verrà sfocata
     const fd = new FormData();
     fd.append('blur', blur);
+    const thumb = await new Promise(r => scaled(canvas, 480).toBlob(r, 'image/jpeg', 0.75));
+    fd.append('thumb', thumb, 'mini.jpg');
     fd.append('photo', blob, 'scatto.jpg');
     const res = await api('/api/photos', { method: 'POST', body: fd });
     state.guest.used = res.used;
@@ -164,7 +166,7 @@ async function loadGallery() {
     b.className = 'tile' + (revealed ? '' : ' locked');
     const img = new Image();
     img.loading = 'lazy';
-    img.src = revealed ? p.url : (p.blur || '');
+    img.src = revealed ? p.thumb : (p.blur || '');
     img.alt = revealed ? `Foto di ${p.author}` : 'Foto nascosta';
     b.append(img);
     b.insertAdjacentHTML('beforeend', `<span class="tag"></span>${revealed ? '' : '<span class="lock">🔒</span>'}`);
