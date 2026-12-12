@@ -80,7 +80,7 @@ function updateWait() {
 function updateCounter() {
   const left = state.guest.total - state.guest.used;
   $('#shots-left').textContent = left;
-  $('#shutter').disabled = left <= 0 || notStarted();
+  $('#shutter').disabled = left <= 0 || notStarted() || !!state.pending;
   $('#cam-msg').textContent = left <= 0 ? 'Rullino finito! Le tue foto aspettano la rivelazione ✨' : '';
 }
 async function openCamera() {
@@ -115,7 +115,7 @@ $('#to-gallery').onclick = openGallery;
 $('#to-camera').onclick = openCamera;
 
 $('#shutter').onclick = async () => {
-  if (state.busy) return;
+  if (state.busy || state.pending) return; // prima scegli Tieni o Rifai
   if (!state.stream) return $('#file-input').click();
   const v = $('#video');
   if (!v.videoWidth) return;
@@ -148,11 +148,15 @@ function review(canvas) {
     : 'È il tuo ultimo scatto! Se la rifai non perdi niente.';
   $('#keep').disabled = false;
   $('#review').classList.remove('hidden');
+  $('#camera').classList.add('reviewing'); // nasconde lo scatto finché non scegli
+  updateCounter();
 }
 function closeReview() {
   state.pending = null;
   $('#review').classList.add('hidden');
   $('#review-img').removeAttribute('src');
+  $('#camera').classList.remove('reviewing');
+  updateCounter();
 }
 $('#retake').onclick = closeReview;
 $('#keep').onclick = async () => {
@@ -351,12 +355,17 @@ $('#lb-track').addEventListener('scroll', () => {
   const i = Math.round(t.scrollLeft / t.clientWidth);
   if (i !== lb.i && i >= 0 && i < gal.list.length) { lb.i = i; updateLb(); }
 }, { passive: true });
-function lbGo(d) {
+function lbGo(d, smooth = true) {
   const n = lb.i + d;
   if (n < 0 || n >= gal.list.length) return;
   const t = $('#lb-track');
-  t.scrollTo({ left: n * t.clientWidth, behavior: 'smooth' });
+  t.scrollTo({ left: n * t.clientWidth, behavior: smooth ? 'smooth' : 'auto' });
 }
+// tocco sulla metà sinistra = foto precedente, metà destra = successiva (come Instagram)
+$('#lb-track').addEventListener('click', e => {
+  const t = $('#lb-track');
+  lbGo(e.clientX < t.getBoundingClientRect().left + t.clientWidth / 2 ? -1 : 1, false);
+});
 function closeLb() { $('#lightbox').classList.add('hidden'); $('#lb-track').innerHTML = ''; lb.slides = []; }
 $('#lb-close').onclick = closeLb;
 $('#lb-prev').onclick = () => lbGo(-1);
@@ -372,7 +381,7 @@ const sh = { steps: [], i: 0, t: null, paused: false, idleT: null, wake: null };
 function startShow(steps) {
   if (!steps.length) return;
   sh.steps = steps;
-  sh.i = 0; sh.paused = false;
+  sh.i = 0; sh.paused = false; sh.holding = false;
   $('#show-pause').textContent = '⏸';
   $('#show').classList.remove('hidden');
   document.documentElement.requestFullscreen?.().catch(() => {});
@@ -401,13 +410,30 @@ function showStep() {
     $('#show-name').textContent = `📷 ${p.author} · ${fmtTime(p.takenAt)}`;
     preload(sh.steps[sh.i + 1]?.photo?.url);
   }
-  const ms = step.title ? SHOW_TITLE_MS : SHOW_PHOTO_MS;
+  sh.stepMs = step.title ? SHOW_TITLE_MS : SHOW_PHOTO_MS;
+  sh.remaining = sh.stepMs;
   const bar = $('#show-progress');
   bar.style.transition = 'none'; bar.style.width = (sh.i / sh.steps.length * 100) + '%';
-  if (!sh.paused) {
-    requestAnimationFrame(() => { bar.style.transition = `width ${ms}ms linear`; bar.style.width = ((sh.i + 1) / sh.steps.length * 100) + '%'; });
-    sh.t = setTimeout(() => { sh.i++; showStep(); }, ms);
-  }
+  img.style.animationPlayState = '';
+  if (!sh.paused && !sh.holding) runStep();
+}
+// fa partire (o riprendere) il tempo del passo corrente
+function runStep() {
+  clearTimeout(sh.t);
+  const bar = $('#show-progress');
+  sh.stepStart = performance.now();
+  requestAnimationFrame(() => { bar.style.transition = `width ${sh.remaining}ms linear`; bar.style.width = ((sh.i + 1) / sh.steps.length * 100) + '%'; });
+  $('#show-img').style.animationPlayState = 'running';
+  sh.t = setTimeout(() => { sh.i++; showStep(); }, sh.remaining);
+}
+// ferma il tempo dove si trova (tenendo premuto, come nelle storie di Instagram)
+function freezeStep() {
+  clearTimeout(sh.t);
+  if (sh.stepStart) sh.remaining = Math.max(200, sh.remaining - (performance.now() - sh.stepStart));
+  sh.stepStart = 0;
+  const bar = $('#show-progress');
+  bar.style.width = getComputedStyle(bar).width; bar.style.transition = 'none';
+  $('#show-img').style.animationPlayState = 'paused';
 }
 function stopShow() {
   clearTimeout(sh.t); clearTimeout(sh.idleT);
@@ -429,17 +455,38 @@ $('#show-pause').onclick = e => {
   e.stopPropagation();
   sh.paused = !sh.paused;
   $('#show-pause').textContent = sh.paused ? '▶' : '⏸';
-  showStep(); wakeControls();
+  if (sh.paused) freezeStep(); else runStep();
+  wakeControls();
 };
-$('#show').addEventListener('click', wakeControls);
-(() => { // scorrimento col dito anche nello slideshow
-  let x0 = null;
-  $('#show').addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
-  $('#show').addEventListener('touchend', e => {
-    if (x0 === null) return;
-    const dx = e.changedTouches[0].clientX - x0; x0 = null;
-    if (Math.abs(dx) > 60) showGo(dx < 0 ? 1 : -1);
+// Come le storie di Instagram: tocco a sinistra = indietro, a destra = avanti,
+// tenendo premuto si ferma (e riparte quando lasci). Funziona anche lo swipe.
+(() => {
+  const el = $('#show');
+  let down = null, holdT = null;
+  el.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    down = { x: e.clientX, y: e.clientY, t: performance.now() };
+    holdT = setTimeout(() => {
+      sh.holding = true;
+      if (!sh.paused) freezeStep();
+      el.classList.add('holding');
+    }, 220);
   });
+  const end = e => {
+    clearTimeout(holdT);
+    if (!down) return;
+    const dx = e.clientX - down.x;
+    const wasHolding = sh.holding;
+    down = null; sh.holding = false; el.classList.remove('holding');
+    if (e.type === 'pointercancel') { if (wasHolding && !sh.paused) runStep(); return; }
+    if (Math.abs(dx) > 60) return showGo(dx < 0 ? 1 : -1);  // swipe
+    if (wasHolding) { if (!sh.paused) runStep(); return; }  // fine pressione: riparte
+    showGo(e.clientX < el.clientWidth / 3 ? -1 : 1);         // tocco
+    wakeControls();
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('contextmenu', e => e.preventDefault()); // niente menu col dito premuto
 })();
 
 // tastiera (computer/TV)
