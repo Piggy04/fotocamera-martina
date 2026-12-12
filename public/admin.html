@@ -34,6 +34,12 @@
       <p><button id="tbd">Rimetti in attesa (data da decidere)</button></p>
     </section>
     <section>
+      <h3>Titolo dell'evento</h3>
+      <p>È il titolo che vedono gli ospiti e che compare sui bigliettini col QR.</p>
+      <p><input id="event-name" maxlength="60" style="width:100%;max-width:360px"> <button id="save-name">Salva</button></p>
+      <small id="name-msg"></small>
+    </section>
+    <section>
       <h3>Inizio festa</h3>
       <p id="start-status"></p>
       <p>Prima di quest'ora gli ospiti possono scrivere il nome, ma la fotocamera resta chiusa (si vede il conto alla rovescia).</p>
@@ -90,6 +96,7 @@ async function load() {
   $('#space-hint').textContent = d.totalPhotos
     ? `Media ${mb(d.avgBytes)} a foto. Se tutti gli ospiti possibili usassero tutti gli scatti (${d.maxPhotos} foto): circa ${mb(d.avgBytes * d.maxPhotos)}.`
     : 'Ancora nessuna foto.';
+  if (document.activeElement !== $('#event-name')) $('#event-name').value = d.eventName;
   $('#start-status').textContent = d.startAt
     ? `Inizio: ${new Date(d.startAt).toLocaleString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}`
     : 'Nessun orario di inizio: la fotocamera è sempre aperta.';
@@ -110,6 +117,14 @@ $('#go').onclick = () => { pin = $('#pin').value; load(); };
 $('#reveal-now').onclick = () => confirm('Svelare ora tutte le foto a tutti?') && reveal();
 $('#set-reveal').onclick = () => $('#reveal-at').value && reveal(new Date($('#reveal-at').value).toISOString());
 $('#tbd').onclick = () => reveal('tbd');
+$('#save-name').onclick = async () => {
+  const r = await fetch('/api/admin/name', { method: 'POST', headers: H(), body: JSON.stringify({ name: $('#event-name').value }) });
+  const d = await r.json();
+  if (!r.ok) return alert(d.error || 'Errore');
+  $('#event-name').value = d.eventName;
+  $('#name-msg').textContent = 'Salvato ✓ — gli ospiti lo vedono ricaricando la pagina.';
+  setTimeout(() => $('#name-msg').textContent = '', 4000);
+};
 async function setStart(body) {
   const r = await fetch('/api/admin/start', { method: 'POST', headers: H(), body: JSON.stringify(body) });
   if (!r.ok) alert((await r.json()).error || 'Errore');

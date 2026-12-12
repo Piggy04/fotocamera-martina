@@ -14,6 +14,8 @@ const createStorage = require('./storage');
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const EVENT_NAME = process.env.EVENT_NAME || 'Il compleanno di Martina';
+// il titolo si può cambiare dal pannello (salvato in db.eventName)
+const eventName = () => db.eventName || EVENT_NAME;
 const SHOTS_PER_GUEST = parseInt(process.env.SHOTS_PER_GUEST || '15', 10);
 // Data/ora in cui le foto diventano visibili a tutti (ISO, con fuso orario!).
 // Se non è impostata, la rivelazione è "da decidere": si sceglie dal pannello admin.
@@ -96,7 +98,7 @@ const upload = multer({
 // Info evento
 app.get('/api/event', (req, res) => {
   res.json({
-    name: EVENT_NAME,
+    name: eventName(),
     shotsPerGuest: SHOTS_PER_GUEST,
     revealAt: revealIso(),
     revealed: isRevealed(),
@@ -191,7 +193,7 @@ app.get('/api/admin/stats', (req, res) => {
   const guests = Object.entries(db.guests).map(([id, g]) => ({ name: g.name, used: shotsUsed(id) }));
   const usedBytes = db.photos.reduce((t, p) => t + (p.bytes || 0), 0);
   res.json({
-    guests, totalPhotos: db.photos.length, revealAt: revealIso(), revealed: isRevealed(), startAt: startIso(),
+    guests, totalPhotos: db.photos.length, eventName: eventName(), revealAt: revealIso(), revealed: isRevealed(), startAt: startIso(),
     usedBytes, limitBytes: STORAGE_LIMIT_MB * 1024 * 1024,
     avgBytes: db.photos.length ? Math.round(usedBytes / db.photos.length) : 0,
     maxPhotos: MAX_GUESTS * SHOTS_PER_GUEST,
@@ -212,6 +214,15 @@ app.post('/api/admin/reveal', wrap(async (req, res) => {
   res.json({ revealAt: revealIso() });
 }));
 
+// Titolo dell'evento (vuoto = torna a quello predefinito)
+app.post('/api/admin/name', wrap(async (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
+  const name = String(req.body?.name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  db.eventName = name || null;
+  await saveDb();
+  res.json({ eventName: eventName() });
+}));
+
 // Ora di inizio festa (o nessuna)
 app.post('/api/admin/start', wrap(async (req, res) => {
   if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
@@ -230,7 +241,7 @@ app.post('/api/admin/reset', wrap(async (req, res) => {
   if (!isAdmin(req)) return res.status(401).json({ error: 'PIN errato' });
   if (req.body?.confirm !== 'AZZERA') return res.status(400).json({ error: 'Conferma mancante' });
   const old = db.photos;
-  db = { guests: {}, photos: [], revealOverride: 'tbd', startOverride: db.startOverride }; // l'ora di inizio resta
+  db = { guests: {}, photos: [], revealOverride: 'tbd', startOverride: db.startOverride, eventName: db.eventName }; // titolo e ora di inizio restano
   await saveDb();
   for (const p of old) await deletePhotoFiles(p).catch(e => console.error(e));
   res.json({ ok: true });
@@ -278,7 +289,7 @@ app.get('/qr.png', async (req, res) => {
   const saved = await storage.loadDb();
   if (saved) db = { ...db, ...saved };
   app.listen(PORT, () => {
-    console.log(`📸 ${EVENT_NAME} — http://localhost:${PORT}`);
+    console.log(`📸 ${eventName()} — http://localhost:${PORT}`);
     console.log(`   Archivio: ${storage.kind} | ${db.photos.length} foto, ${Object.keys(db.guests).length} ospiti`);
     const t = revealTime();
     console.log(`   Rivelazione: ${t ? t.toLocaleString('it-IT') : 'da decidere'} | ${SHOTS_PER_GUEST} scatti a testa`);
