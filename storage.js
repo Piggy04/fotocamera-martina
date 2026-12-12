@@ -40,11 +40,17 @@ function s3Storage(env) {
   });
   const Bucket = env.S3_BUCKET;
   const prefix = (env.S3_PREFIX || 'fotocamera').replace(/\/+$/, '') + '/';
-  const notFound = e => e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404;
+  // "file non trovato" va bene (es. db.json alla prima partenza); "bucket non trovato" no
+  const noBucket = e => e?.name === 'NoSuchBucket' || e?.Code === 'NoSuchBucket';
+  const notFound = e => !noBucket(e) && (e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404);
 
   async function get(Key) {
     try { return (await client.send(new GetObjectCommand({ Bucket, Key }))).Body; }
-    catch (e) { if (notFound(e)) return null; throw e; }
+    catch (e) {
+      if (notFound(e)) return null;
+      if (noBucket(e)) throw new Error(`Il bucket "${Bucket}" non esiste: controlla il nome in Supabase (Storage → Files) e la variabile S3_BUCKET.`);
+      throw e;
+    }
   }
   return {
     kind: 'archivio S3 (' + Bucket + ')',

@@ -288,6 +288,7 @@ app.get('/qr.png', async (req, res) => {
 (async () => {
   const saved = await storage.loadDb();
   if (saved) db = { ...db, ...saved };
+  else await saveDb(); // prima partenza: crea db.json, così si scopre subito se l'archivio non accetta scritture
   app.listen(PORT, () => {
     console.log(`📸 ${eventName()} — http://localhost:${PORT}`);
     console.log(`   Archivio: ${storage.kind} | ${db.photos.length} foto, ${Object.keys(db.guests).length} ospiti`);
@@ -295,6 +296,7 @@ app.get('/qr.png', async (req, res) => {
     console.log(`   Rivelazione: ${t ? t.toLocaleString('it-IT') : 'da decidere'} | ${SHOTS_PER_GUEST} scatti a testa`);
   });
 })().catch(e => {
-  console.error('Impossibile leggere i dati salvati: controlla le impostazioni S3.', e);
+  console.error('ERRORE ARCHIVIO: ' + (e?.message || e));
+  console.error('Il sito non parte finché l\'archivio non funziona (così non si perdono foto). Controlla le variabili S3_* su Render.');
   process.exit(1);
 });
