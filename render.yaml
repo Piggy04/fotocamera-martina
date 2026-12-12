@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: fotocamera-martina
+    name: scatti-festa
     runtime: node
     region: frankfurt
     plan: free
